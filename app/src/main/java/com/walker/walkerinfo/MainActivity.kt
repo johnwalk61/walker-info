@@ -361,7 +361,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.24
+                    """Version 2.25
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -863,19 +863,30 @@ private fun formatForecastDate(value: String): String {
     return formatter.format(instant)
 }
 
-/** Launches the Arlo app if installed; returns false otherwise. Tries common Arlo package ids. */
+/** Launches the Arlo app (com.arlo.app). Returns false if not launchable. */
 private fun launchArloApp(context: Context): Boolean {
-    val candidates = mutableListOf<String>()
+    val pkg = "com.arlo.app"
+    // 1) Standard launcher intent (works when package is visible via <queries>).
     try {
-        for (info in context.packageManager.getInstalledPackages(android.content.pm.PackageManager.GET_META_DATA)) {
-            val n = info.applicationInfo?.packageName ?: info.packageName
-            if (n.contains("arlo", ignoreCase = true)) candidates.add(n)
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+        if (launchIntent != null) {
+            context.startActivity(launchIntent)
+            return true
         }
     } catch (e: Exception) { }
-    candidates.addAll(listOf("com.arlo.app", "com.arlo.android", "org.arlo.android"))
-    for (pkg in candidates.distinct()) {
+    // 2) Explicit main activity intent, as a fallback.
+    try {
+        val intent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClassName(pkg, "com.arlo.app.main.MainActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        return true
+    } catch (e: Exception) { }
+    // 3) Try any other installed Arlo package.
+    for (alt in listOf("com.arlo.android", "org.arlo.android")) {
         try {
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(alt)
             if (launchIntent != null) {
                 context.startActivity(launchIntent)
                 return true
