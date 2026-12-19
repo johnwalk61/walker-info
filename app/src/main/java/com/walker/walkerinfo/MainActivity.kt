@@ -361,7 +361,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.15
+                    """Version 2.16
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -868,7 +868,13 @@ private fun formatForecastDate(value: String): String {
  * falls back to the Frigate URL for all other cameras (or when Arlo isn't installed).
  */
 private fun launchCameraClick(context: Context, entityId: String) {
-    if (entityId.contains("porch", ignoreCase = true) && launchArloApp(context)) return
+    if (entityId.contains("porch", ignoreCase = true)) {
+        if (launchArloApp(context)) {
+            Toast.makeText(context, "Arlo opened", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(context, "Arlo not found for entity $entityId", Toast.LENGTH_SHORT).show()
+    }
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://frigate.johnwalker.ca")))
     } catch (e: Exception) {
@@ -900,6 +906,7 @@ private fun launchArloApp(context: Context): Boolean {
     }
     return false
 }
+
 
 
 
