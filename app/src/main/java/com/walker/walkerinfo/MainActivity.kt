@@ -287,6 +287,7 @@ fun App(
             } else if (selectedTab == 1) {
                 PirateWeatherScreen(
                     weather = weather,
+                    house = house,
                     onRefresh = repository::refreshWeatherForecasts,
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
@@ -361,7 +362,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.26
+                    """Version 2.27
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -413,6 +414,7 @@ private fun UpdateAvailableDialog(update: AppUpdate, onDismiss: () -> Unit) {
 @Composable
 private fun PirateWeatherScreen(
     weather: PirateWeatherData,
+    house: List<HouseStatusItem>,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -449,17 +451,38 @@ private fun PirateWeatherScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
+            val staleMinutes = ageInMinutes(weather.updatedAt)
+            val isStale = staleMinutes != null && staleMinutes > 30
+            val houseAlerts = house.mapNotNull { item ->
+                val (label, severity) = houseStatusLabel(item)
+                if (severity >= 2 && (item.group == "Smoke & CO (X-Sense)" || item.group == "Water & leaks" || item.group == "Doors & locks" || item.group == "Batteries")) "${item.name}: $label" else null
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Pirate Weather", style = MaterialTheme.typography.headlineSmall, maxLines = 1)
                     Text(
                         if (weather.updatedAt.isNullOrBlank()) "Live Home Assistant data" else "Updated ${timeSince(weather.updatedAt)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isStale) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
                 OutlinedButton(onClick = onRefresh) { Text("Refresh") }
+            }
+            if (isStale) {
+                Spacer(Modifier.height(6.dp))
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Text("Weather data may be stale (${timeSince(weather.updatedAt)}). Tap Refresh.", Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (houseAlerts.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("⚠ House alert", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text(houseAlerts.joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
             }
         }
         item {
@@ -536,6 +559,17 @@ private fun PirateWeatherScreen(
                     }
                 }
             }
+            if (weather.dailyForecast.isNotEmpty()) {
+                item {
+                    ForecastSection(
+                        title = "Next days",
+                        forecast = weather.dailyForecast,
+                        expanded = "Next days" in expandedSections,
+                        onToggle = { toggle("Next days") },
+                        daily = true
+                    )
+                }
+            }
         }
         if (searching) {
             item {
@@ -591,17 +625,7 @@ private fun PirateWeatherScreen(
                     )
                 }
             }
-            if (weather.dailyForecast.isNotEmpty()) {
-                item {
-                    ForecastSection(
-                        title = "Next days",
-                        forecast = weather.dailyForecast,
-                        expanded = "Next days" in expandedSections,
-                        onToggle = { toggle("Next days") },
-                        daily = true
-                    )
-                }
-            }
+
             if (currentSensors.isNotEmpty()) {
                 item {
                     WeatherSensorSection(
@@ -973,7 +997,12 @@ private fun FrigateStrip(cameras: List<String>, repository: HomeAssistantReposit
                                     Text("Loading…", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
-                            Text(entityId.removePrefix("camera."), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            val label = if (entityId.contains("porch", ignoreCase = true)) {
+                                "${entityId.removePrefix("camera.")} (Arlo)"
+                            } else {
+                                "${entityId.removePrefix("camera.")} (Frigate)"
+                            }
+                            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
                 }
@@ -1460,7 +1489,13 @@ private fun PeopleHistory(
         }
         return
     }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(selectedPersonId, people.map { it.entityId }) {
+        val idx = people.indexOfFirst { it.entityId == selectedPersonId }
+        if (idx >= 0) listState.animateScrollToItem(idx)
+    }
     LazyColumn(
+        state = listState,
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1549,9 +1584,33 @@ private fun PeopleHistory(
                             Text(phone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.height(4.dp))
-                        OutlinedButton(onClick = { editPerson = person }) { Text("✏️ Edit number") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = { editPerson = person }) { Text("✏️ Edit number") }
+                            OutlinedButton(onClick = {
+                                val lat = person.latitude; val lon = person.longitude
+                                if (lat == null || lon == null) {
+                                    Toast.makeText(context, "No location for ${person.friendlyName}", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val uri = Uri.parse("geo:$lat,$lon?q=$lat,$lon(${Uri.encode(person.friendlyName)})")
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                        .onFailure { Toast.makeText(context, "No maps app available", Toast.LENGTH_SHORT).show() }
+                                }
+                            }) { Text("🧭 Navigate") }
+                        }
                     } else {
-                        OutlinedButton(onClick = { editPerson = person }) { Text("＋ Add phone number") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = { editPerson = person }) { Text("＋ Add phone number") }
+                            OutlinedButton(onClick = {
+                                val lat = person.latitude; val lon = person.longitude
+                                if (lat == null || lon == null) {
+                                    Toast.makeText(context, "No location for ${person.friendlyName}", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val uri = Uri.parse("geo:$lat,$lon?q=$lat,$lon(${Uri.encode(person.friendlyName)})")
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                        .onFailure { Toast.makeText(context, "No maps app available", Toast.LENGTH_SHORT).show() }
+                                }
+                            }) { Text("🧭 Navigate") }
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
