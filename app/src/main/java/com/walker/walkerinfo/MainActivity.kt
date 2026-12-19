@@ -362,7 +362,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.27
+                    """Version 2.28
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -411,6 +411,7 @@ private fun UpdateAvailableDialog(update: AppUpdate, onDismiss: () -> Unit) {
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PirateWeatherScreen(
     weather: PirateWeatherData,
@@ -445,8 +446,13 @@ private fun PirateWeatherScreen(
 
     // Sections stay stacked in one vertical scroll. Headings are full-width,
     // single-line horizontal titles above each section (see WeatherSectionHeader).
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = weather.forecastLoading,
+        onRefresh = onRefresh,
+        modifier = modifier
+    ) {
     LazyColumn(
-        modifier = modifier.padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
         contentPadding = PaddingValues(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -660,6 +666,7 @@ private fun PirateWeatherScreen(
                 item { Text("No Pirate Weather sensors were returned by Home Assistant.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
+    }
     }
 }
 
