@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
@@ -360,7 +361,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.14
+                    """Version 2.15
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -877,10 +878,18 @@ private fun launchCameraClick(context: Context, entityId: String) {
 
 /** Launches the Arlo app if installed; returns false otherwise. Tries common Arlo package ids. */
 private fun launchArloApp(context: Context): Boolean {
-    val candidates = listOf("com.arlo.app", "com.arlo.android", "org.arlo.android")
-    for (pkg in candidates) {
+    val pm = context.packageManager
+    val candidates = mutableListOf<String>()
+    try {
+        for (info in pm.getInstalledPackages(android.content.pm.PackageManager.GET_META_DATA)) {
+            val n = info.applicationInfo?.packageName ?: info.packageName
+            if (n.contains("arlo", ignoreCase = true)) candidates.add(n)
+        }
+    } catch (e: Exception) { }
+    candidates.addAll(listOf("com.arlo.app", "com.arlo.android", "org.arlo.android"))
+    for (pkg in candidates.distinct()) {
         try {
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+            val launchIntent = pm.getLaunchIntentForPackage(pkg)
             if (launchIntent != null) {
                 context.startActivity(launchIntent)
                 return true
@@ -891,6 +900,9 @@ private fun launchArloApp(context: Context): Boolean {
     }
     return false
 }
+
+
+
 
 @Composable
 private fun FrigateStrip(cameras: List<String>, repository: HomeAssistantRepository) {
