@@ -360,7 +360,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.10
+                    """Version 2.11
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -862,6 +862,34 @@ private fun formatForecastDate(value: String): String {
     return formatter.format(instant)
 }
 
+/**
+ * Launches the Arlo app for the porch camera (entity id contains "porch");
+ * falls back to the Frigate URL for all other cameras (or when Arlo isn't installed).
+ */
+private fun launchCameraClick(context: Context, entityId: String) {
+    if (entityId.contains("porch", ignoreCase = true) && launchArloApp(context)) return
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://frigate.johnwalker.ca")))
+    } catch (e: Exception) {
+        Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Launches the Arlo app if installed; returns false otherwise. Tries common Arlo package ids. */
+private fun launchArloApp(context: Context): Boolean {
+    val candidates = listOf("com.arlo.android", "org.arlo.android")
+    for (pkg in candidates) {
+        try {
+            context.packageManager.getApplicationInfo(pkg, 0)
+            context.startActivity(Intent(Intent.ACTION_MAIN).setPackage(pkg))
+            return true
+        } catch (e: Exception) {
+            // package not installed, try next candidate
+        }
+    }
+    return false
+}
+
 @Composable
 private fun FrigateStrip(cameras: List<String>, repository: HomeAssistantRepository) {
     val context = LocalContext.current
@@ -898,11 +926,7 @@ private fun FrigateStrip(cameras: List<String>, repository: HomeAssistantReposit
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.width(220.dp).aspectRatio(16f / 9f)
                                         .clickable {
-                                            try {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://frigate.johnwalker.ca")))
-                                            } catch (e: Exception) {
-                                                Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
-                                            }
+                                            launchCameraClick(context, entityId)
                                         }
                                 )
                             } else {
