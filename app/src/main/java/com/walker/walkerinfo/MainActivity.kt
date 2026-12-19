@@ -317,8 +317,8 @@ fun App(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val currentTarget = getCameraLaunchTarget(updateContext)
-                    val options = listOf("frigate" to "Frigate (opens https://frigate.johnwalker.ca)",
-                                         "arlo" to "Arlo app (launches the Arlo app when installed)")
+                    val options = mutableListOf("frigate" to "Frigate (opens https://frigate.johnwalker.ca)")
+                    options.addAll(getLaunchableApps(updateContext))
                     options.forEach { (value, label) ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -397,7 +397,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.18
+                    """Version 2.19
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -899,10 +899,6 @@ private fun formatForecastDate(value: String): String {
     return formatter.format(instant)
 }
 
-/**
- * Launches the Arlo app for the porch camera (entity id contains "porch");
- * falls back to the Frigate URL for all other cameras (or when Arlo isn't installed).
- */
 private fun getCameraLaunchTarget(context: Context): String {
     val prefs = context.getSharedPreferences("walker_info_preferences", Context.MODE_PRIVATE)
     return prefs.getString("camera_launch", "frigate") ?: "frigate"
@@ -913,13 +909,31 @@ private fun setCameraLaunchTarget(context: Context, target: String) {
     prefs.edit().putString("camera_launch", target).apply()
 }
 
-private fun launchCameraClick(context: Context, entityId: String) {
-    if (getCameraLaunchTarget(context) == "arlo") {
-        if (launchArloApp(context)) {
-            Toast.makeText(context, "Arlo opened", Toast.LENGTH_SHORT).show()
-            return
+/** Lists installed apps that have a launch intent, as (packageName, label) pairs. */
+private fun getLaunchableApps(context: Context): List<Pair<String, String>> {
+    val pm = context.packageManager
+    val result = mutableListOf<Pair<String, String>>()
+    try {
+        for (info in pm.getInstalledPackages(android.content.pm.PackageManager.GET_META_DATA)) {
+            val pkg = info.applicationInfo?.packageName ?: info.packageName
+            if (pm.getLaunchIntentForPackage(pkg) != null) {
+                result.add(pkg to pkg)
+            }
         }
-        Toast.makeText(context, "Arlo not found for entity $entityId", Toast.LENGTH_SHORT).show()
+    } catch (e: Exception) { }
+    return result
+}
+
+private fun launchCameraClick(context: Context, entityId: String) {
+    val target = getCameraLaunchTarget(context)
+    if (target != "frigate") {
+        val launchIntent = runCatching { context.packageManager.getLaunchIntentForPackage(target) }.getOrNull()
+        if (launchIntent != null) {
+            try {
+                context.startActivity(launchIntent)
+                return
+            } catch (e: Exception) { }
+        }
     }
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://frigate.johnwalker.ca")))
@@ -927,32 +941,6 @@ private fun launchCameraClick(context: Context, entityId: String) {
         Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
     }
 }
-
-/** Launches the Arlo app if installed; returns false otherwise. Tries common Arlo package ids. */
-private fun launchArloApp(context: Context): Boolean {
-    val pm = context.packageManager
-    val candidates = mutableListOf<String>()
-    try {
-        for (info in pm.getInstalledPackages(android.content.pm.PackageManager.GET_META_DATA)) {
-            val n = info.applicationInfo?.packageName ?: info.packageName
-            if (n.contains("arlo", ignoreCase = true)) candidates.add(n)
-        }
-    } catch (e: Exception) { }
-    candidates.addAll(listOf("com.arlo.app", "com.arlo.android", "org.arlo.android"))
-    for (pkg in candidates.distinct()) {
-        try {
-            val intent = Intent(Intent.ACTION_MAIN).setPackage(pkg)
-            context.startActivity(intent)
-            return true
-        } catch (e: Exception) {
-            // not installed or no launchable activity, try next candidate
-        }
-    }
-    return false
-}
-
-
-
 
 
 @Composable
