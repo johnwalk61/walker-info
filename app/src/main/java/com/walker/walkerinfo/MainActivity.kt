@@ -397,7 +397,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.21
+                    """Version 2.22
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -917,7 +917,8 @@ private fun getLaunchableApps(context: Context): List<Pair<String, String>> {
         for (info in pm.getInstalledPackages(android.content.pm.PackageManager.GET_META_DATA)) {
             val pkg = info.applicationInfo?.packageName ?: info.packageName
             if (pkg.contains("arlo", ignoreCase = true)) {
-                result.add(pkg to pkg)
+                val label = info.applicationInfo?.nonLocalizedLabel?.toString() ?: pkg
+                result.add(pkg to label)
             }
         }
     } catch (e: Exception) { }
