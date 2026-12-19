@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Family locations and today\'s weather from the last Home Assistant update</string>
+</resources>

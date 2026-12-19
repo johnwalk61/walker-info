@@ -1,0 +1,814 @@
+package com.walker.walkerinfo.data
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKeys
+import com.walker.walkerinfo.model.HouseStatusItem
+import com.walker.walkerinfo.model.PersonLocation
+import com.walker.walkerinfo.model.PirateWeatherData
+import com.walker.walkerinfo.model.PirateWeatherSensor
+import com.walker.walkerinfo.model.WeatherField
+import com.walker.walkerinfo.model.WeatherForecastEntry
+import com.walker.walkerinfo.widget.WalkerWidgetProvider
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class HomeAssistantRepository(context: Context) {
+    private val prefs = EncryptedSharedPreferences.create(
+        "walker_info_secure",
+        MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
+        context,
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    )
+    private val client = OkHttpClient()
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var shouldReconnect = false
+    @Volatile private var connectionGeneration = 0
+    private var nextId = 1
+    private var reconnectAttempt = 0
+    private val reconnectHandler = Handler(Looper.getMainLooper())
+    private var reconnectRunnable: Runnable? = null
+    private val reconnectDelaysSeconds = listOf(2L, 5L, 10L, 20L, 30L, 60L)
+    private val states = mutableMapOf<String, JSONObject>()
+    private val appContext = context.applicationContext
+    private val cachePrefs = appContext.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
+    private val _cacheUpdatedAt = MutableStateFlow<Long?>(null)
+    val cacheUpdatedAt: StateFlow<Long?> = _cacheUpdatedAt
+    private var lastCacheJson: String? = null
+    private val cacheLock = Any()
+
+    companion object {
+        const val CACHE_PREFS = "walker_info_cache"
+        const val CACHE_KEY = "snapshot"
+    }
+
+    init {
+        loadCache()
+    }
+
+    private val _people = MutableStateFlow<List<PersonLocation>>(emptyList())
+    val people: StateFlow<List<PersonLocation>> = _people
+    private val _weather = MutableStateFlow(PirateWeatherData())
+    val weather: StateFlow<PirateWeatherData> = _weather
+    private val _house = MutableStateFlow<List<HouseStatusItem>>(emptyList())
+    val house: StateFlow<List<HouseStatusItem>> = _house
+    private val _cameras = MutableStateFlow<List<String>>(emptyList())
+    val cameras: StateFlow<List<String>> = _cameras
+
+    private fun publishCameras() {
+        // Only these two cameras are shown in the strip.
+        val wanted = setOf("camera.front_yard_tapo_c210_hd_stream", "camera.porch_porch")
+        _cameras.value = states.keys.filter { it in wanted }.sorted()
+    }
+
+    /** Latest snapshot JPEG bytes for a camera entity via HA's camera_proxy (uses the saved HA token). */
+    suspend fun fetchCameraSnapshot(entityId: String): ByteArray? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val url = getUrl(); val token = getToken()
+                if (url.isBlank() || token.isBlank()) return@withContext null
+                val request = Request.Builder()
+                    .url("$url/api/camera_proxy/$entityId")
+                    .header("Authorization", "Bearer $token")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) null else response.body?.bytes()
+                }
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+    /** Today's state transitions for a person entity from HA history (home/away timeline). */
+    suspend fun fetchTodayTimeline(entityId: String): List<com.walker.walkerinfo.model.TimelineEntry> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val url = getUrl(); val token = getToken()
+                if (url.isBlank() || token.isBlank()) return@withContext emptyList()
+                val start = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toString()
+                val request = Request.Builder()
+                    .url("$url/api/history/period/$start?filter_entity_id=$entityId&minimal_response=1&significant_changes_only=1")
+                    .header("Authorization", "Bearer $token")
+                    .build()
+                val text = client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) null else response.body?.string()
+                } ?: return@withContext emptyList()
+                val root = org.json.JSONArray(text)
+                val entries = mutableListOf<com.walker.walkerinfo.model.TimelineEntry>()
+                var previousState: String? = null
+                for (g in 0 until root.length()) {
+                    val group = root.optJSONArray(g) ?: continue
+                    for (i in 0 until group.length()) {
+                        val item = group.optJSONObject(i) ?: continue
+                        if (item.optString("entity_id") != entityId) continue
+                        val state = item.optString("state")
+                        val millis = runCatching { java.time.Instant.parse(item.optString("last_changed")).toEpochMilli() }.getOrNull() ?: continue
+                        if (state.isNotBlank() && state != "unknown" && state != "unavailable" && state != previousState) {
+                            entries += com.walker.walkerinfo.model.TimelineEntry(state, millis)
+                            previousState = state
+                        }
+                    }
+                }
+                entries.sortedBy { it.epochMillis }
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+    private var hourlyForecast: List<WeatherForecastEntry> = emptyList()
+    private var dailyForecast: List<WeatherForecastEntry> = emptyList()
+    private var forecastLoading = false
+    private var forecastError: String? = null
+
+    fun getUrl(): String = prefs.getString("url", "") ?: ""
+    fun getToken(): String = prefs.getString("token", "") ?: ""
+
+    fun saveCredentials(url: String, token: String) {
+        prefs.edit().putString("url", url.trim().trimEnd('/')).putString("token", token.trim()).apply()
+    }
+
+    fun connect(onStatus: (String) -> Unit) {
+        shouldReconnect = true
+        reconnectAttempt = 0
+        cancelScheduledReconnect()
+        connectionGeneration++
+        socket?.cancel()
+        socket = null
+        openSocket(onStatus)
+    }
+
+    private fun openSocket(onStatus: (String) -> Unit) {
+        val baseUrl = getUrl()
+        val token = getToken()
+        if (baseUrl.isBlank() || token.isBlank()) {
+            shouldReconnect = false
+            onStatus("Set up Home Assistant in the menu")
+            return
+        }
+
+        val generation = ++connectionGeneration
+        nextId = 1
+        try {
+            val wsUrl = baseUrl.replace(Regex("^http"), "ws") + "/api/websocket"
+            val request = Request.Builder().url(wsUrl).build()
+            socket = client.newWebSocket(request, object : WebSocketListener() {
+                private fun isCurrentConnection() = generation == connectionGeneration
+
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (isCurrentConnection()) onStatus("Connecting to Home Assistant…")
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (!isCurrentConnection()) return
+                    val message = JSONObject(text)
+                    when (message.optString("type")) {
+                        "auth_required" -> webSocket.send(JSONObject().apply {
+                            put("type", "auth")
+                            put("access_token", token)
+                        }.toString())
+
+                        "auth_ok" -> {
+                            reconnectAttempt = 0
+                            onStatus("Connected")
+                            webSocket.send(JSONObject().apply {
+                                put("id", nextId++)
+                                put("type", "subscribe_events")
+                                put("event_type", "state_changed")
+                            }.toString())
+                            webSocket.send(JSONObject().apply {
+                                put("id", nextId++)
+                                put("type", "get_states")
+                            }.toString())
+                            refreshWeatherForecasts()
+                        }
+
+                        "result" -> {
+                            val result = message.opt("result")
+                            if (result is JSONArray) parseStates(result)
+                        }
+
+                        "event" -> {
+                            val data = message.optJSONObject("event")?.optJSONObject("data") ?: return
+                            val newState = data.optJSONObject("new_state")
+                            val entityId = data.optString("entity_id")
+                            if (newState == null) removeState(entityId) else updateState(entityId, newState)
+                        }
+
+                        "auth_invalid" -> {
+                            shouldReconnect = false
+                            cancelScheduledReconnect()
+                            onStatus("Invalid access token. Update it in Home Assistant settings.")
+                            webSocket.close(1000, "invalid access token")
+                        }
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (!isCurrentConnection()) return
+                    socket = null
+                    scheduleReconnect(generation, onStatus, t.message ?: "connection error")
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (!isCurrentConnection()) return
+                    socket = null
+                    if (shouldReconnect) scheduleReconnect(generation, onStatus, "connection closed")
+                }
+            })
+        } catch (e: Exception) {
+            shouldReconnect = false
+            onStatus("Could not connect: ${e.message ?: "check the HA URL"}")
+        }
+    }
+
+    private fun scheduleReconnect(generation: Int, onStatus: (String) -> Unit, reason: String) {
+        if (!shouldReconnect || generation != connectionGeneration) return
+        cancelScheduledReconnect()
+        val delaySeconds = reconnectDelaysSeconds[
+            reconnectAttempt.coerceAtMost(reconnectDelaysSeconds.lastIndex)
+        ]
+        reconnectAttempt++
+        onStatus("Connection lost ($reason). Retrying in ${delaySeconds}s…")
+        val retry = Runnable {
+            reconnectRunnable = null
+            if (shouldReconnect && generation == connectionGeneration) openSocket(onStatus)
+        }
+        reconnectRunnable = retry
+        reconnectHandler.postDelayed(retry, delaySeconds * 1000)
+    }
+
+    private fun cancelScheduledReconnect() {
+        reconnectRunnable?.let(reconnectHandler::removeCallbacks)
+        reconnectRunnable = null
+    }
+
+    fun disconnect() {
+        shouldReconnect = false
+        cancelScheduledReconnect()
+        connectionGeneration++
+        socket?.close(1000, "closed by user")
+        socket = null
+    }
+
+    private fun parseStates(array: JSONArray) {
+        synchronized(states) {
+            states.clear()
+            for (i in 0 until array.length()) {
+                val state = array.optJSONObject(i) ?: continue
+                val entityId = state.optString("entity_id")
+                if (isRelevant(entityId)) states[entityId] = state
+            }
+            publishPeople()
+            publishWeather()
+            publishHouse()
+        }
+    }
+
+    private fun updateState(entityId: String, state: JSONObject) {
+        if (!isRelevant(entityId)) return
+        synchronized(states) {
+            states[entityId] = state
+            publishPeople()
+            publishWeather()
+            publishHouse()
+            publishCameras()
+        }
+    }
+
+    private fun removeState(entityId: String) {
+        if (!isRelevant(entityId)) return
+        synchronized(states) {
+            states.remove(entityId)
+            publishPeople()
+            publishWeather()
+            publishHouse()
+            publishCameras()
+        }
+    }
+
+    private fun isRelevant(entityId: String): Boolean =
+        entityId.startsWith("person.") ||
+            entityId.startsWith("camera.") ||
+            entityId == "zone.home" ||
+            entityId.startsWith("device_tracker.") ||
+            entityId.startsWith("input_text.") && entityId.endsWith("_location_history") ||
+            entityId.startsWith("sensor.") && entityId.endsWith("_last_changed") ||
+            entityId.startsWith("sensor.") && (entityId.endsWith("_battery") || entityId.endsWith("_battery_level") || entityId.contains("_battery_")) ||
+            entityId == "weather.pirateweather" ||
+            entityId.startsWith("sensor.pirateweather_") ||
+            houseGroup(entityId) != null
+
+    private fun publishPeople() {
+        val personStates = states.values
+            .filter { it.optString("entity_id").startsWith("person.") }
+            .sortedBy { it.optJSONObject("attributes")?.optString("friendly_name")?.lowercase(Locale.ROOT) ?: "" }
+
+        val homeAttrs = states["zone.home"]?.optJSONObject("attributes")
+        val homeLatitude = homeAttrs?.opt("latitude")?.toString()?.toDoubleOrNull()
+        val homeLongitude = homeAttrs?.opt("longitude")?.toString()?.toDoubleOrNull()
+
+        _people.value = personStates.map { state ->
+            val entityId = state.optString("entity_id")
+            val attributes = state.optJSONObject("attributes") ?: JSONObject()
+            val friendlyName = attributes.optString("friendly_name", entityId.removePrefix("person."))
+            val helperSlugs = listOf(entityId.removePrefix("person."), slugify(friendlyName)).distinct()
+            val historyState = helperSlugs.firstNotNullOfOrNull { slug -> states["input_text.${slug}_location_history"] }
+            val lastChangedState = helperSlugs.firstNotNullOfOrNull { slug -> states["sensor.${slug}_last_changed"] }
+            val history = historyState?.optString("state")
+                ?.takeUnless { it.isBlank() || it == "unknown" || it == "unavailable" }
+                .orEmpty()
+            val changedAt = lastChangedState?.optString("state")
+                ?.takeUnless { it.isBlank() || it == "unknown" || it == "unavailable" }
+                ?: state.optString("last_changed").takeUnless { it.isBlank() || it == "unknown" || it == "unavailable" }
+            val latitude = attributes.opt("latitude")?.toString()?.toDoubleOrNull()
+            val longitude = attributes.opt("longitude")?.toString()?.toDoubleOrNull()
+            PersonLocation(
+                entityId = entityId,
+                friendlyName = friendlyName,
+                state = state.optString("state"),
+                latitude = latitude,
+                longitude = longitude,
+                locationHistory = history,
+                lastChanged = changedAt,
+                batteryLevel = batteryLevelFor(attributes, helperSlugs),
+                distanceKmFromHome = distanceFromHomeKm(latitude, longitude),
+                homeLatitude = homeLatitude,
+                homeLongitude = homeLongitude
+            )
+        }
+        // Keep the background arrival-watch worker's person list current.
+        try {
+            val watchPrefs = appContext.getSharedPreferences("arrival_watch", Context.MODE_PRIVATE)
+            val editor = watchPrefs.edit()
+            editor.putStringSet("person_ids", _people.value.map { it.entityId }.toSet())
+            _people.value.forEach { editor.putString("name_${it.entityId}", it.friendlyName) }
+            editor.apply()
+        } catch (e: Exception) { }
+        saveCacheIfChanged()
+    }
+
+
+    /** Best-effort phone battery for a person: direct attribute, then HA mobile-app
+     *  battery sensors matched by the person's/device-tracker's slug. */
+    private fun batteryLevelFor(attributes: JSONObject, helperSlugs: List<String>): Int? {
+        attributes.opt("battery_level")?.toString()?.toDoubleOrNull()?.let { return it.toInt() }
+        attributes.opt("battery")?.toString()?.toDoubleOrNull()?.let { return it.toInt() }
+        val slugs = mutableListOf<String>()
+        slugs += helperSlugs
+        attributes.optJSONArray("device_trackers")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val trackerId = arr.optString(i)
+                slugs += trackerId.substringAfter('.')
+                val trackerAttrs = states[trackerId]?.optJSONObject("attributes")
+                trackerAttrs?.opt("battery_level")?.toString()?.toDoubleOrNull()?.let { return it.toInt() }
+                trackerAttrs?.opt("battery")?.toString()?.toDoubleOrNull()?.let { return it.toInt() }
+            }
+        }
+        slugs += states.keys.filter { it.startsWith("device_tracker.") }
+            .map { it.removePrefix("device_tracker.") }
+            .filter { slug -> helperSlugs.any { slug.contains(it) || it.contains(slug) } }
+        val patterns = listOf(
+            { s: String -> "sensor.${s}_battery" },
+            { s: String -> "sensor.${s}_battery_level" },
+            { s: String -> "sensor.${s}_phone_battery" },
+            { s: String -> "sensor.battery_${s}" }
+        )
+        for (slug in slugs.distinct()) {
+            for (pattern in patterns) {
+                val value = states[pattern(slug)]?.optString("state")?.toDoubleOrNull() ?: continue
+                if (value in 0.0..100.0) return value.toInt()
+            }
+        }
+        return null
+    }
+
+    private fun distanceFromHomeKm(latitude: Double?, longitude: Double?): Double? {
+        if (latitude == null || longitude == null) return null
+        val homeAttrs = states["zone.home"]?.optJSONObject("attributes") ?: return null
+        val homeLat = homeAttrs.opt("latitude")?.toString()?.toDoubleOrNull() ?: return null
+        val homeLon = homeAttrs.opt("longitude")?.toString()?.toDoubleOrNull() ?: return null
+        val dLat = Math.toRadians(latitude - homeLat)
+        val dLon = Math.toRadians(longitude - homeLon)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(homeLat)) * cos(Math.toRadians(latitude)) * sin(dLon / 2) * sin(dLon / 2)
+        return 2 * 6371.0 * asin(sqrt(a))
+    }
+
+    private fun houseGroup(entityId: String): String? {
+        if (entityId.contains("pirateweather")) return null
+        return when {
+            entityId.contains("smoke") -> "Smoke & CO (X-Sense)"
+            entityId.startsWith("binary_sensor.") &&
+                (entityId.contains("leak") || entityId.contains("moisture")) -> "Water & leaks"
+            entityId.startsWith("lock.") ||
+                entityId == "sensor.locks" ||
+                entityId == "sensor.door_door_open_closed" ||
+                entityId.contains("door_lock") ||
+                (entityId.startsWith("binary_sensor.") &&
+                    (entityId.contains("door") || entityId.contains("opening")) &&
+                    !entityId.contains("battery")) -> "Doors & locks"
+            entityId.startsWith("climate.") -> "Climate"
+            entityId.endsWith("battery") || entityId.endsWith("battery_low") -> "Batteries"
+            entityId.startsWith("binary_sensor.") &&
+                entityId.contains("motion") &&
+                !entityId.contains("occupancy") &&
+                !entityId.endsWith("_t") &&
+                !entityId.contains("wyze_cam") -> "Motion"
+            else -> null
+        }
+    }
+
+    private fun publishHouse() {
+        val groupOrder = listOf(
+            "Smoke & CO (X-Sense)", "Doors & locks", "Water & leaks",
+            "Climate", "Batteries", "Motion"
+        )
+        _house.value = states.values.mapNotNull { state ->
+            val entityId = state.optString("entity_id")
+            val group = houseGroup(entityId) ?: return@mapNotNull null
+            val attributes = state.optJSONObject("attributes") ?: JSONObject()
+            val name = attributes.optString(
+                "friendly_name",
+                formatLabel(entityId.substringAfter('.'))
+            )
+            val extraInfo = if (group == "Climate") climateExtraInfo(attributes) else ""
+            HouseStatusItem(
+                entityId = entityId,
+                name = name,
+                state = state.optString("state"),
+                unit = attributes.optString("unit_of_measurement"),
+                group = group,
+                lastChanged = state.optString("last_changed").takeIf { it.isNotBlank() && it != "unknown" },
+                extraInfo = extraInfo
+            )
+        }.sortedWith(
+            compareBy<HouseStatusItem> { groupOrder.indexOf(it.group) }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+        )
+        saveCacheIfChanged()
+    }
+
+    private fun climateExtraInfo(attributes: JSONObject): String {
+        val unit = attributes.optString("temperature_unit")
+        val parts = mutableListOf<String>()
+        attributes.opt("current_temperature")?.let { parts.add("Current $it$unit") }
+        attributes.opt("temperature")?.let { parts.add("Target $it$unit") }
+        attributes.optString("hvac_action").takeIf { it.isNotBlank() }?.let { parts.add(it.replace('_', ' ')) }
+        attributes.opt("humidity")?.let { parts.add("Humidity $it%") }
+        return parts.joinToString(" · ")
+    }
+
+    private fun publishWeather() {
+        val weatherState = states["weather.pirateweather"]
+        val attributes = weatherState?.optJSONObject("attributes") ?: JSONObject()
+        val units = mapOf(
+            "temperature" to attributes.optString("temperature_unit"),
+            "apparent_temperature" to attributes.optString("temperature_unit"),
+            "dew_point" to attributes.optString("temperature_unit"),
+            "wind_speed" to attributes.optString("wind_speed_unit"),
+            "wind_gust_speed" to attributes.optString("wind_speed_unit"),
+            "pressure" to attributes.optString("pressure_unit"),
+            "visibility" to attributes.optString("visibility_unit"),
+            "precipitation" to attributes.optString("precipitation_unit")
+        )
+        val metadata = setOf(
+            "friendly_name", "icon", "supported_features", "attribution", "forecast",
+            "temperature_unit", "wind_speed_unit", "pressure_unit", "visibility_unit", "precipitation_unit"
+        )
+        val currentFields = attributes.keys().asSequence()
+            .filterNot { it in metadata }
+            .mapNotNull { key ->
+                val value = jsonValue(attributes.opt(key)) ?: return@mapNotNull null
+                WeatherField(formatLabel(key), value, units[key].orEmpty())
+            }
+            .toList()
+        val sensors = states.values
+            .filter { it.optString("entity_id").startsWith("sensor.pirateweather_") }
+            .map { sensorState ->
+                val sensorAttributes = sensorState.optJSONObject("attributes") ?: JSONObject()
+                val entityId = sensorState.optString("entity_id")
+                PirateWeatherSensor(
+                    entityId = entityId,
+                    name = sensorAttributes.optString("friendly_name", formatLabel(entityId.removePrefix("sensor.pirateweather_"))),
+                    value = sensorState.optString("state"),
+                    unit = sensorAttributes.optString("unit_of_measurement")
+                )
+            }
+            .sortedBy { it.entityId }
+        val alertsAttributes = states["sensor.pirateweather_alerts"]?.optJSONObject("attributes")
+        val alerts = alertsAttributes?.keys()?.asSequence()
+            ?.filter { it.startsWith("alert_") }
+            ?.mapNotNull { jsonValue(alertsAttributes.opt(it)) }
+            ?.filter { it.isNotBlank() && it != "unknown" && it != "unavailable" }
+            ?.toList()
+            .orEmpty()
+
+        _weather.value = PirateWeatherData(
+            available = weatherState != null && weatherState.optString("state") !in setOf("unknown", "unavailable"),
+            condition = weatherState?.optString("state").orEmpty(),
+            currentFields = currentFields,
+            sensors = sensors,
+            alerts = alerts,
+            hourlyForecast = hourlyForecast,
+            dailyForecast = dailyForecast,
+            updatedAt = weatherState?.optString("last_updated"),
+            forecastLoading = forecastLoading,
+            forecastError = forecastError
+        )
+        saveCacheIfChanged()
+    }
+
+    fun refreshWeatherForecasts() {
+        val baseUrl = getUrl()
+        val token = getToken()
+        if (baseUrl.isBlank() || token.isBlank()) return
+        synchronized(states) {
+            forecastLoading = true
+            forecastError = null
+            publishWeather()
+        }
+        Thread {
+            val (hourly, hourlyError) = fetchForecast(baseUrl, token, "hourly")
+            val (daily, dailyError) = fetchForecast(baseUrl, token, "daily")
+            synchronized(states) {
+                hourlyForecast = hourly
+                dailyForecast = daily
+                forecastLoading = false
+                forecastError = listOfNotNull(hourlyError, dailyError).distinct().joinToString("; ").ifBlank { null }
+                publishWeather()
+            }
+        }.start()
+    }
+
+    private fun fetchForecast(baseUrl: String, token: String, type: String): Pair<List<WeatherForecastEntry>, String?> {
+        return try {
+            val payload = JSONObject().apply {
+                put("entity_id", "weather.pirateweather")
+                put("type", type)
+            }
+            val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val request = Request.Builder()
+                .url("$baseUrl/api/services/weather/get_forecasts?return_response")
+                .header("Authorization", "Bearer $token")
+                .post(body)
+                .build()
+            client.newCall(request).execute().use { response ->
+                val responseText = response.body?.string().orEmpty()
+                if (!response.isSuccessful) return@use emptyList<WeatherForecastEntry>() to "${type.replaceFirstChar { it.uppercase() }} forecast request failed (${response.code})"
+                val root = JSONObject(responseText)
+                val forecastArray = findForecastArray(root)
+                    ?: return@use emptyList<WeatherForecastEntry>() to "No ${type} forecast returned by Home Assistant"
+                val entries = (0 until forecastArray.length()).mapNotNull { index ->
+                    forecastArray.optJSONObject(index)?.let { parseForecastEntry(it) }
+                }
+                entries to null
+            }
+        } catch (e: Exception) {
+            emptyList<WeatherForecastEntry>() to "${type.replaceFirstChar { it.uppercase() }} forecast unavailable: ${e.message ?: "request failed"}"
+        }
+    }
+
+    private fun findForecastArray(value: JSONObject): JSONArray? {
+        value.optJSONArray("forecast")?.let { return it }
+        val keys = value.keys()
+        while (keys.hasNext()) {
+            when (val child = value.opt(keys.next())) {
+                is JSONObject -> findForecastArray(child)?.let { return it }
+                is JSONArray -> for (index in 0 until child.length()) {
+                    val item = child.optJSONObject(index) ?: continue
+                    findForecastArray(item)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parseForecastEntry(value: JSONObject): WeatherForecastEntry {
+        val fields = value.keys().asSequence()
+            .filterNot { it in setOf("datetime", "condition", "is_daytime") }
+            .mapNotNull { key ->
+                val fieldValue = jsonValue(value.opt(key)) ?: return@mapNotNull null
+                WeatherField(formatLabel(key), fieldValue)
+            }
+            .toList()
+        return WeatherForecastEntry(
+            dateTime = value.optString("datetime"),
+            condition = value.optString("condition").takeIf { it.isNotBlank() && it != "null" },
+            fields = fields
+        )
+    }
+
+    private fun jsonValue(value: Any?): String? = when (value) {
+        null, JSONObject.NULL -> null
+        is JSONObject, is JSONArray -> value.toString()
+        else -> value.toString()
+    }
+
+    private fun formatLabel(value: String): String = value
+        .replace('_', ' ')
+        .replace(Regex("([a-z])([A-Z])"), "$1 $2")
+        .replaceFirstChar { it.uppercase(Locale.ROOT) }
+
+
+    private fun loadCache() {
+        runCatching {
+            val jsonText = cachePrefs.getString(CACHE_KEY, null) ?: return
+            lastCacheJson = jsonText
+            val snapshot = JSONObject(jsonText)
+            val savedAt = snapshot.optLong("savedAt", 0L)
+            if (savedAt > 0) _cacheUpdatedAt.value = savedAt
+            val peopleArray = snapshot.optJSONArray("people") ?: JSONArray()
+            _people.value = (0 until peopleArray.length()).mapNotNull { index ->
+                val person = peopleArray.optJSONObject(index) ?: return@mapNotNull null
+                PersonLocation(
+                    entityId = person.optString("entity_id"),
+                    friendlyName = person.optString("friendly_name"),
+                    state = person.optString("state"),
+                    latitude = person.opt("latitude")?.toString()?.toDoubleOrNull(),
+                    longitude = person.opt("longitude")?.toString()?.toDoubleOrNull(),
+                    locationHistory = person.optString("location_history"),
+                    lastChanged = person.optString("last_changed").takeIf { it.isNotBlank() },
+                    batteryLevel = if (person.has("battery_level") && !person.isNull("battery_level")) person.optInt("battery_level") else null,
+                    distanceKmFromHome = if (person.has("distance_km") && !person.isNull("distance_km")) person.optDouble("distance_km") else null,
+                    homeLatitude = if (person.has("home_latitude") && !person.isNull("home_latitude")) person.optDouble("home_latitude") else null,
+                    homeLongitude = if (person.has("home_longitude") && !person.isNull("home_longitude")) person.optDouble("home_longitude") else null
+                )
+            }
+            val houseArray = snapshot.optJSONArray("house")
+            if (houseArray != null) {
+                _house.value = (0 until houseArray.length()).mapNotNull { index ->
+                    val item = houseArray.optJSONObject(index) ?: return@mapNotNull null
+                    HouseStatusItem(
+                        entityId = item.optString("entity_id"),
+                        name = item.optString("name"),
+                        state = item.optString("state"),
+                        unit = item.optString("unit"),
+                        group = item.optString("group"),
+                        lastChanged = item.optString("last_changed").takeIf { it.isNotBlank() },
+                        extraInfo = item.optString("extra_info")
+                    )
+                }
+            }
+            val weatherObject = snapshot.optJSONObject("weather") ?: return
+            _weather.value = PirateWeatherData(
+                available = weatherObject.optBoolean("available"),
+                condition = weatherObject.optString("condition"),
+                currentFields = parseCachedFields(weatherObject.optJSONArray("current_fields")),
+                sensors = parseCachedSensors(weatherObject.optJSONArray("sensors")),
+                alerts = weatherObject.optJSONArray("alerts").toStringList(),
+                hourlyForecast = parseCachedForecast(weatherObject.optJSONArray("hourly_forecast")),
+                dailyForecast = parseCachedForecast(weatherObject.optJSONArray("daily_forecast")),
+                updatedAt = weatherObject.optString("updated_at").takeIf { it.isNotBlank() }
+            )
+        }
+    }
+
+    private fun parseCachedFields(array: JSONArray?): List<WeatherField> {
+        if (array == null) return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            val field = array.optJSONObject(index) ?: return@mapNotNull null
+            WeatherField(field.optString("label"), field.optString("value"), field.optString("unit"))
+        }
+    }
+
+    private fun parseCachedSensors(array: JSONArray?): List<PirateWeatherSensor> {
+        if (array == null) return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            val sensor = array.optJSONObject(index) ?: return@mapNotNull null
+            PirateWeatherSensor(
+                entityId = sensor.optString("entity_id"),
+                name = sensor.optString("name"),
+                value = sensor.optString("value"),
+                unit = sensor.optString("unit")
+            )
+        }
+    }
+
+    private fun parseCachedForecast(array: JSONArray?): List<WeatherForecastEntry> {
+        if (array == null) return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            val entry = array.optJSONObject(index) ?: return@mapNotNull null
+            WeatherForecastEntry(
+                dateTime = entry.optString("datetime"),
+                condition = entry.optString("condition").takeIf { it.isNotBlank() && it != "null" },
+                fields = parseCachedFields(entry.optJSONArray("fields"))
+            )
+        }
+    }
+
+    private fun JSONArray?.toStringList(): List<String> {
+        this ?: return emptyList()
+        return (0 until length()).mapNotNull { index -> optString(index).takeIf { it.isNotBlank() } }
+    }
+
+    private fun saveCacheIfChanged() {
+        if (_weather.value.forecastLoading) return
+        val people = _people.value
+        val weather = _weather.value
+        val house = _house.value
+        if (people.isEmpty() && weather.sensors.isEmpty() && !weather.available && house.isEmpty()) return
+        synchronized(cacheLock) {
+            val snapshot = JSONObject().apply {
+                put("savedAt", System.currentTimeMillis())
+                put("people", JSONArray().apply {
+                    people.forEach { person ->
+                        put(JSONObject().apply {
+                            put("entity_id", person.entityId)
+                            put("friendly_name", person.friendlyName)
+                            put("state", person.state)
+                            put("latitude", person.latitude ?: JSONObject.NULL)
+                            put("longitude", person.longitude ?: JSONObject.NULL)
+                            put("location_history", person.locationHistory)
+                            put("last_changed", person.lastChanged ?: "")
+                            put("battery_level", person.batteryLevel ?: JSONObject.NULL)
+                            put("distance_km", person.distanceKmFromHome ?: JSONObject.NULL)
+                            put("home_latitude", person.homeLatitude ?: JSONObject.NULL)
+                            put("home_longitude", person.homeLongitude ?: JSONObject.NULL)
+                        })
+                    }
+                })
+                put("weather", JSONObject().apply {
+                    put("available", weather.available)
+                    put("condition", weather.condition)
+                    put("current_fields", weather.currentFields.fieldsToJsonArray())
+                    put("sensors", JSONArray().apply {
+                        weather.sensors.forEach { sensor ->
+                            put(JSONObject().apply {
+                                put("entity_id", sensor.entityId)
+                                put("name", sensor.name)
+                                put("value", sensor.value)
+                                put("unit", sensor.unit)
+                            })
+                        }
+                    })
+                    put("alerts", JSONArray(weather.alerts))
+                    put("hourly_forecast", weather.hourlyForecast.forecastToJsonArray())
+                    put("daily_forecast", weather.dailyForecast.forecastToJsonArray())
+                    put("updated_at", weather.updatedAt ?: "")
+                })
+                put("house", JSONArray().apply {
+                    house.forEach { item ->
+                        put(JSONObject().apply {
+                            put("entity_id", item.entityId)
+                            put("name", item.name)
+                            put("state", item.state)
+                            put("unit", item.unit)
+                            put("group", item.group)
+                            put("last_changed", item.lastChanged ?: "")
+                            put("extra_info", item.extraInfo)
+                        })
+                    }
+                })
+            }
+            // Compare without the timestamp so unchanged data is not rewritten.
+            val comparable = JSONObject(snapshot.toString()).apply { remove("savedAt") }.toString()
+            if (comparable == lastCacheJson?.let { runCatching { JSONObject(it).apply { remove("savedAt") }.toString() }.getOrNull() }) return
+            val jsonText = snapshot.toString()
+            lastCacheJson = jsonText
+            cachePrefs.edit().putString(CACHE_KEY, jsonText).apply()
+            _cacheUpdatedAt.value = snapshot.optLong("savedAt")
+            runCatching { WalkerWidgetProvider.updateAll(appContext) }
+        }
+    }
+
+    private fun List<WeatherField>.fieldsToJsonArray(): JSONArray = JSONArray().apply {
+        forEach { field ->
+            put(JSONObject().apply {
+                put("label", field.label)
+                put("value", field.value)
+                put("unit", field.unit)
+            })
+        }
+    }
+
+    private fun List<WeatherForecastEntry>.forecastToJsonArray(): JSONArray = JSONArray().apply {
+        forEach { entry ->
+            put(JSONObject().apply {
+                put("datetime", entry.dateTime)
+                put("condition", entry.condition ?: JSONObject.NULL)
+                put("fields", entry.fields.fieldsToJsonArray())
+            })
+        }
+    }
+
+    private fun slugify(value: String): String = value
+        .lowercase(Locale.ROOT)
+        .replace(Regex("[^a-z0-9]+"), "_")
+        .trim('_')
+}
