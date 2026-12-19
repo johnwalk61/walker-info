@@ -132,9 +132,26 @@ fun App(
     var token by remember { mutableStateOf(repository.getToken()) }
     var appUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     var updateDismissed by remember { mutableStateOf(false) }
+    var lastUpdateCheck by remember { mutableLongStateOf(0L) }
     val updateContext = LocalContext.current
-    LaunchedEffect(Unit) {
-        appUpdate = UpdateChecker.check(updateContext, "walker-info")
+    val updateScope = rememberCoroutineScope()
+    // Re-check on every resume (throttled to hourly), not just at cold launch.
+    DisposableEffect(Unit) {
+        val activity = updateContext as? ComponentActivity
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val now = System.currentTimeMillis()
+                if (now - lastUpdateCheck > 3_600_000L) {
+                    lastUpdateCheck = now
+                    updateScope.launch {
+                        val found = UpdateChecker.check(updateContext, "walker-info")
+                        if (found != null) { appUpdate = found; updateDismissed = false }
+                    }
+                }
+            }
+        }
+        activity?.lifecycle?.addObserver(observer)
+        onDispose { activity?.lifecycle?.removeObserver(observer) }
     }
 
     LaunchedEffect(Unit) { repository.connect { status = it } }
@@ -205,6 +222,18 @@ fun App(
                                             com.walker.walkerinfo.data.ArrivalAlerts.setEnabled(appContext, true)
                                             arrivalAlerts = true
                                             Toast.makeText(appContext, "Arrival alerts on — checked every 15 minutes.", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Check for updates") },
+                                    onClick = {
+                                        menuOpen = false
+                                        Toast.makeText(updateContext, "Checking GitHub for updates…", Toast.LENGTH_SHORT).show()
+                                        updateScope.launch {
+                                            val found = UpdateChecker.check(updateContext, "walker-info")
+                                            if (found != null) { appUpdate = found; updateDismissed = false }
+                                            else Toast.makeText(updateContext, "You're up to date (v${UpdateChecker.installedVersion(updateContext)})", Toast.LENGTH_LONG).show()
                                         }
                                     }
                                 )
@@ -331,7 +360,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.9
+                    """Version 2.10
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
