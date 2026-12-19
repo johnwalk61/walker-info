@@ -127,6 +127,7 @@ fun App(
     var selectedPersonId by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var showCameraLaunchDialog by remember { mutableStateOf(false) }
     var aboutOpen by remember { mutableStateOf(false) }
     var zoomRequest by remember { mutableStateOf(0) }
     var url by remember { mutableStateOf(repository.getUrl()) }
@@ -239,6 +240,10 @@ fun App(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Camera tile click opens") },
+                                    onClick = { menuOpen = false; showCameraLaunchDialog = true }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("About Walker Info") },
                                     onClick = { menuOpen = false; aboutOpen = true }
                                 )
@@ -305,6 +310,37 @@ fun App(
         UpdateAvailableDialog(appUpdate!!) { updateDismissed = true }
     }
 
+    if (showCameraLaunchDialog) {
+        AlertDialog(
+            onDismissRequest = { showCameraLaunchDialog = false },
+            title = { Text("Camera tile click opens") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val currentTarget = getCameraLaunchTarget(updateContext)
+                    val options = listOf("frigate" to "Frigate (opens https://frigate.johnwalker.ca)",
+                                         "arlo" to "Arlo app (launches the Arlo app when installed)")
+                    options.forEach { (value, label) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                setCameraLaunchTarget(updateContext, value)
+                                showCameraLaunchDialog = false
+                            }
+                        ) {
+                            RadioButton(selected = currentTarget == value, onClick = {
+                                setCameraLaunchTarget(updateContext, value)
+                                showCameraLaunchDialog = false
+                            })
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showCameraLaunchDialog = false }) { Text("Cancel") } }
+        )
+    }
+
     if (settingsOpen) {
         AlertDialog(
             onDismissRequest = { settingsOpen = false },
@@ -361,7 +397,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.17
+                    """Version 2.18
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -867,8 +903,18 @@ private fun formatForecastDate(value: String): String {
  * Launches the Arlo app for the porch camera (entity id contains "porch");
  * falls back to the Frigate URL for all other cameras (or when Arlo isn't installed).
  */
+private fun getCameraLaunchTarget(context: Context): String {
+    val prefs = context.getSharedPreferences("walker_info_preferences", Context.MODE_PRIVATE)
+    return prefs.getString("camera_launch", "frigate") ?: "frigate"
+}
+
+private fun setCameraLaunchTarget(context: Context, target: String) {
+    val prefs = context.getSharedPreferences("walker_info_preferences", Context.MODE_PRIVATE)
+    prefs.edit().putString("camera_launch", target).apply()
+}
+
 private fun launchCameraClick(context: Context, entityId: String) {
-    if (entityId.contains("porch", ignoreCase = true)) {
+    if (getCameraLaunchTarget(context) == "arlo") {
         if (launchArloApp(context)) {
             Toast.makeText(context, "Arlo opened", Toast.LENGTH_SHORT).show()
             return
