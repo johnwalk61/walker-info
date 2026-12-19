@@ -130,6 +130,12 @@ fun App(
     var zoomRequest by remember { mutableStateOf(0) }
     var url by remember { mutableStateOf(repository.getUrl()) }
     var token by remember { mutableStateOf(repository.getToken()) }
+    var appUpdate by remember { mutableStateOf<AppUpdate?>(null) }
+    var updateDismissed by remember { mutableStateOf(false) }
+    val updateContext = LocalContext.current
+    LaunchedEffect(Unit) {
+        appUpdate = UpdateChecker.check(updateContext, "walker-info")
+    }
 
     LaunchedEffect(Unit) { repository.connect { status = it } }
 
@@ -265,6 +271,10 @@ fun App(
         }
     }
 
+    if (appUpdate != null && !updateDismissed) {
+        UpdateAvailableDialog(appUpdate!!) { updateDismissed = true }
+    }
+
     if (settingsOpen) {
         AlertDialog(
             onDismissRequest = { settingsOpen = false },
@@ -321,7 +331,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.8
+                    """Version 2.9
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -333,6 +343,41 @@ Map data © OpenStreetMap contributors."""
             confirmButton = { TextButton(onClick = { aboutOpen = false }) { Text("Done") } }
         )
     }
+}
+
+@Composable
+private fun UpdateAvailableDialog(update: AppUpdate, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Update available: v${update.versionName}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (update.notes.isNotBlank()) Text(update.notes.take(900), style = MaterialTheme.typography.bodySmall)
+                if (busy) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Downloading…", style = MaterialTheme.typography.bodySmall) }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            Button(enabled = !busy, onClick = {
+                busy = true; error = null
+                scope.launch {
+                    try {
+                        val file = UpdateChecker.download(ctx, update)
+                        val opened = UpdateChecker.openInstaller(ctx, file)
+                        if (!opened) Toast.makeText(ctx, "Allow installs from this app, then tap Download & install again.", Toast.LENGTH_LONG).show()
+                        onDismiss()
+                    } catch (e: Exception) {
+                        error = "Download failed: ${e.message}"; busy = false
+                    }
+                }
+            }) { Text(if (busy) "Downloading…" else "Download & install") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Later") } }
+    )
 }
 
 @Composable
