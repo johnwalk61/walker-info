@@ -361,7 +361,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.25
+                    """Version 2.26
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -597,7 +597,8 @@ private fun PirateWeatherScreen(
                         title = "Next days",
                         forecast = weather.dailyForecast,
                         expanded = "Next days" in expandedSections,
-                        onToggle = { toggle("Next days") }
+                        onToggle = { toggle("Next days") },
+                        daily = true
                     )
                 }
             }
@@ -736,17 +737,27 @@ private fun ForecastSection(
     title: String,
     forecast: List<WeatherForecastEntry>,
     expanded: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    daily: Boolean = false
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         WeatherSectionHeader(title, forecast.size, expanded, onToggle)
         if (expanded) {
             forecast.forEach { entry ->
+                val high = entry.fields.firstOrNull { it.label.equals("Temperature", true) || it.label.equals("High temperature", true) || it.label.equals("Temperature high", true) }
+                val low = entry.fields.firstOrNull { it.label.equals("Templow", true) || it.label.equals("Low temperature", true) || it.label.equals("Temperature low", true) || it.label.equals("Apparent temperature low", true) || it.label.equals("Overnight low temperature", true) }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(formatForecastDate(entry.dateTime), style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
+                        Text(if (daily) formatForecastDay(entry.dateTime) else formatForecastDate(entry.dateTime), style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
                         entry.condition?.let {
                             Text("${weatherEmoji(it)}  ${it.replace('-', ' ').replaceFirstChar { ch -> ch.uppercase() }}", maxLines = 1, softWrap = false)
+                        }
+                        if (daily && (high != null || low != null)) {
+                            val parts = buildList {
+                                high?.let { add("High ${it.value}${if (it.unit.isBlank()) "" else " ${it.unit}"}") }
+                                low?.let { add("Low ${it.value}${if (it.unit.isBlank()) "" else " ${it.unit}"}") }
+                            }
+                            Text(parts.joinToString("  ·  "), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
                         }
                         WeatherFieldsGrid(entry.fields)
                     }
@@ -859,6 +870,16 @@ private fun formatForecastDate(value: String): String {
         ?: runCatching { LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant() }.getOrNull()
         ?: return value.replace('T', ' ')
     val formatter = java.time.format.DateTimeFormatter.ofPattern("EEE h:mm a", Locale.getDefault())
+        .withZone(ZoneId.systemDefault())
+    return formatter.format(instant)
+}
+
+private fun formatForecastDay(value: String): String {
+    val instant = runCatching { Instant.parse(value) }.getOrNull()
+        ?: runCatching { OffsetDateTime.parse(value).toInstant() }.getOrNull()
+        ?: runCatching { LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant() }.getOrNull()
+        ?: return value.replace('T', ' ')
+    val formatter = java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
         .withZone(ZoneId.systemDefault())
     return formatter.format(instant)
 }
@@ -1526,8 +1547,9 @@ private fun PeopleHistory(
                             Button(onClick = { dialNumber(context, phone) }) { Text("📞 Call") }
                             OutlinedButton(onClick = { textNumber(context, phone) }) { Text("💬 Text") }
                             Text(phone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Button(onClick = { editPerson = person }) { Text("✏️ Edit number") }
                         }
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(onClick = { editPerson = person }) { Text("✏️ Edit number") }
                     } else {
                         OutlinedButton(onClick = { editPerson = person }) { Text("＋ Add phone number") }
                     }
