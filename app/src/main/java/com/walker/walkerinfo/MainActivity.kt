@@ -361,7 +361,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.23
+                    """Version 2.24
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -863,14 +863,31 @@ private fun formatForecastDate(value: String): String {
     return formatter.format(instant)
 }
 
-private fun launchCameraClick(context: Context, entityId: String) {
-    // Porch camera tiles open the Arlo app (explicit intent); all others open Frigate.
-    if (entityId.contains("porch", ignoreCase = true)) {
+/** Launches the Arlo app if installed; returns false otherwise. Tries common Arlo package ids. */
+private fun launchArloApp(context: Context): Boolean {
+    val candidates = mutableListOf<String>()
+    try {
+        for (info in context.packageManager.getInstalledPackages(android.content.pm.PackageManager.GET_META_DATA)) {
+            val n = info.applicationInfo?.packageName ?: info.packageName
+            if (n.contains("arlo", ignoreCase = true)) candidates.add(n)
+        }
+    } catch (e: Exception) { }
+    candidates.addAll(listOf("com.arlo.app", "com.arlo.android", "org.arlo.android"))
+    for (pkg in candidates.distinct()) {
         try {
-            val cls = Class.forName("com.arlo.app.main.MainActivity")
-            context.startActivity(Intent(context, cls))
-            return
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+            if (launchIntent != null) {
+                context.startActivity(launchIntent)
+                return true
+            }
         } catch (e: Exception) { }
+    }
+    return false
+}
+
+private fun launchCameraClick(context: Context, entityId: String) {
+    if (entityId.contains("porch", ignoreCase = true) && launchArloApp(context)) {
+        return
     }
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://frigate.johnwalker.ca")))
