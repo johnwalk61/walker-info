@@ -127,7 +127,6 @@ fun App(
     var selectedPersonId by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
-    var showCameraLaunchDialog by remember { mutableStateOf(false) }
     var aboutOpen by remember { mutableStateOf(false) }
     var zoomRequest by remember { mutableStateOf(0) }
     var url by remember { mutableStateOf(repository.getUrl()) }
@@ -240,10 +239,6 @@ fun App(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Camera tile click opens") },
-                                    onClick = { menuOpen = false; showCameraLaunchDialog = true }
-                                )
-                                DropdownMenuItem(
                                     text = { Text("About Walker Info") },
                                     onClick = { menuOpen = false; aboutOpen = true }
                                 )
@@ -310,37 +305,6 @@ fun App(
         UpdateAvailableDialog(appUpdate!!) { updateDismissed = true }
     }
 
-    if (showCameraLaunchDialog) {
-        AlertDialog(
-            onDismissRequest = { showCameraLaunchDialog = false },
-            title = { Text("Camera tile click opens") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val currentTarget = getCameraLaunchTarget(updateContext)
-                    val options = mutableListOf("frigate" to "Frigate (opens https://frigate.johnwalker.ca)")
-                    options.addAll(getLaunchableApps(updateContext))
-                    options.forEach { (value, label) ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                setCameraLaunchTarget(updateContext, value)
-                                showCameraLaunchDialog = false
-                            }
-                        ) {
-                            RadioButton(selected = currentTarget == value, onClick = {
-                                setCameraLaunchTarget(updateContext, value)
-                                showCameraLaunchDialog = false
-                            })
-                            Text(label, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { showCameraLaunchDialog = false }) { Text("Cancel") } }
-        )
-    }
-
     if (settingsOpen) {
         AlertDialog(
             onDismissRequest = { settingsOpen = false },
@@ -397,7 +361,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.22
+                    """Version 2.23
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
 
@@ -899,42 +863,14 @@ private fun formatForecastDate(value: String): String {
     return formatter.format(instant)
 }
 
-private fun getCameraLaunchTarget(context: Context): String {
-    val prefs = context.getSharedPreferences("walker_info_preferences", Context.MODE_PRIVATE)
-    return prefs.getString("camera_launch", "frigate") ?: "frigate"
-}
-
-private fun setCameraLaunchTarget(context: Context, target: String) {
-    val prefs = context.getSharedPreferences("walker_info_preferences", Context.MODE_PRIVATE)
-    prefs.edit().putString("camera_launch", target).apply()
-}
-
-/** Lists installed apps that have a launch intent, as (packageName, label) pairs. */
-private fun getLaunchableApps(context: Context): List<Pair<String, String>> {
-    val pm = context.packageManager
-    val result = mutableListOf<Pair<String, String>>()
-    try {
-        for (info in pm.getInstalledPackages(android.content.pm.PackageManager.GET_META_DATA)) {
-            val pkg = info.applicationInfo?.packageName ?: info.packageName
-            if (pkg.contains("arlo", ignoreCase = true)) {
-                val label = info.applicationInfo?.nonLocalizedLabel?.toString() ?: pkg
-                result.add(pkg to label)
-            }
-        }
-    } catch (e: Exception) { }
-    return result
-}
-
 private fun launchCameraClick(context: Context, entityId: String) {
-    val target = getCameraLaunchTarget(context)
-    if (target != "frigate") {
-        val launchIntent = runCatching { context.packageManager.getLaunchIntentForPackage(target) }.getOrNull()
-        if (launchIntent != null) {
-            try {
-                context.startActivity(launchIntent)
-                return
-            } catch (e: Exception) { }
-        }
+    // Porch camera tiles open the Arlo app (explicit intent); all others open Frigate.
+    if (entityId.contains("porch", ignoreCase = true)) {
+        try {
+            val cls = Class.forName("com.arlo.app.main.MainActivity")
+            context.startActivity(Intent(context, cls))
+            return
+        } catch (e: Exception) { }
     }
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://frigate.johnwalker.ca")))
