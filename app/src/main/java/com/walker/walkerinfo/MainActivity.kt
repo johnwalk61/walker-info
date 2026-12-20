@@ -373,7 +373,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.30
+                    """Version 2.31
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and horizontally scrolling hourly and daily forecasts (temperature, conditions, precipitation, high/low, and wind).
 
@@ -472,10 +472,6 @@ private fun PirateWeatherScreen(
         item {
             val staleMinutes = ageInMinutes(weather.updatedAt)
             val isStale = staleMinutes != null && staleMinutes > 30
-            val houseAlerts = house.mapNotNull { item ->
-                val (label, severity) = houseStatusLabel(item)
-                if (severity >= 2 && (item.group == "Smoke & CO (X-Sense)" || item.group == "Water & leaks" || item.group == "Doors & locks" || item.group == "Batteries")) "${item.name}: $label" else null
-            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Pirate Weather", style = MaterialTheme.typography.headlineSmall, maxLines = 1)
@@ -494,15 +490,7 @@ private fun PirateWeatherScreen(
                     Text("Weather data may be stale (${timeSince(weather.updatedAt)}). Tap Refresh.", Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            if (houseAlerts.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("⚠ House alert", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
-                        Text(houseAlerts.joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
-                    }
-                }
-            }
+
         }
         item {
             OutlinedTextField(
