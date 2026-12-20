@@ -33,6 +33,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +49,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.walker.walkerinfo.data.HomeAssistantRepository
@@ -362,9 +364,9 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.28
+                    """Version 2.29
 
-Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and hourly/daily forecasts.
+Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and horizontally scrolling hourly and daily forecasts (temperature, conditions, precipitation, high/low, and wind).
 
 Developed by John Walker
 
@@ -422,11 +424,13 @@ private fun PirateWeatherScreen(
     var query by remember { mutableStateOf("") }
     // Long sensor groups start collapsed; summaries and forecasts start open.
     var expandedSections by remember {
-        mutableStateOf(setOf("Forecast summaries", "Next hours", "Next days"))
+        mutableStateOf(setOf("Forecast summaries"))
     }
     fun toggle(section: String) {
         expandedSections = if (section in expandedSections) expandedSections - section else expandedSections + section
     }
+    val temperatureUnit = weather.currentFields.firstOrNull { it.label.equals("Temperature", true) }?.unit?.ifBlank { "°" } ?: "°"
+    val windUnit = weather.currentFields.firstOrNull { it.label.contains("wind speed", true) }?.unit?.ifBlank { "" }.orEmpty()
     val summarySensors = weather.sensors.filter { it.entityId.contains("summary") }
     val todaySensors = weather.sensors.filter { it.entityId.endsWith("_0d") && it !in summarySensors }
     val nextDaySensors = weather.sensors.filter { it.entityId.endsWith("_24h") && it !in summarySensors }
@@ -546,6 +550,7 @@ private fun PirateWeatherScreen(
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Now", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         val temperature = weather.currentFields.firstOrNull { it.label.equals("Temperature", true) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(weatherEmoji(weather.condition), style = MaterialTheme.typography.displaySmall)
@@ -565,16 +570,12 @@ private fun PirateWeatherScreen(
                     }
                 }
             }
+            item { TodaySummaryBlock(weather, todaySensors, temperatureUnit, windUnit) }
+            if (weather.hourlyForecast.isNotEmpty()) {
+                item { HourlyForecastStrip(weather.hourlyForecast, temperatureUnit, windUnit) }
+            }
             if (weather.dailyForecast.isNotEmpty()) {
-                item {
-                    ForecastSection(
-                        title = "Next days",
-                        forecast = weather.dailyForecast,
-                        expanded = "Next days" in expandedSections,
-                        onToggle = { toggle("Next days") },
-                        daily = true
-                    )
-                }
+                item { DailyForecastStrip(weather.dailyForecast, temperatureUnit, windUnit) }
             }
         }
         if (searching) {
@@ -618,19 +619,6 @@ private fun PirateWeatherScreen(
                     )
                 }
             }
-            if (weather.hourlyForecast.isNotEmpty()) {
-                item { HourlyTemperatureChart(weather.hourlyForecast) }
-            }
-            if (weather.hourlyForecast.isNotEmpty()) {
-                item {
-                    ForecastSection(
-                        title = "Next hours",
-                        forecast = weather.hourlyForecast,
-                        expanded = "Next hours" in expandedSections,
-                        onToggle = { toggle("Next hours") }
-                    )
-                }
-            }
 
             if (currentSensors.isNotEmpty()) {
                 item {
@@ -645,10 +633,10 @@ private fun PirateWeatherScreen(
             if (todaySensors.isNotEmpty()) {
                 item {
                     WeatherSensorSection(
-                        title = "Today",
+                        title = "Today details",
                         sensors = todaySensors,
-                        expanded = "Today" in expandedSections,
-                        onToggle = { toggle("Today") }
+                        expanded = "Today details" in expandedSections,
+                        onToggle = { toggle("Today details") }
                     )
                 }
             }
@@ -764,33 +752,138 @@ private fun WeatherSensorSection(
 }
 
 @Composable
-private fun ForecastSection(
-    title: String,
-    forecast: List<WeatherForecastEntry>,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    daily: Boolean = false
+private fun TodaySummaryBlock(
+    weather: PirateWeatherData,
+    todaySensors: List<PirateWeatherSensor>,
+    temperatureUnit: String,
+    windUnit: String
 ) {
+    val dailyToday = weather.dailyForecast.firstOrNull()
+    val zone = ZoneId.systemDefault()
+    val refDate = dailyToday?.let { forecastInstant(it.dateTime)?.atZone(zone)?.toLocalDate() }
+        ?: LocalDate.now(zone)
+    val hourlyToday = weather.hourlyForecast.filter { entry ->
+        forecastInstant(entry.dateTime)?.atZone(zone)?.toLocalDate() == refDate
+    }
+    val hourlyTemps = hourlyToday.mapNotNull { forecastTemperature(it) }
+    val dailyHigh = dailyToday?.let { forecastHighField(it) }
+    val dailyLow = dailyToday?.let { forecastLowField(it) }
+    val highValue = dailyHigh?.value?.toDoubleOrNull() ?: hourlyTemps.maxOrNull()
+    val lowValue = dailyLow?.value?.toDoubleOrNull() ?: hourlyTemps.minOrNull()
+    val precipField = dailyToday?.let { forecastPrecipField(it) }
+        ?: hourlyToday.mapNotNull { forecastPrecipField(it) }
+            .maxByOrNull { precipPercent(it) ?: -1 }
+    val windField = dailyToday?.let { forecastWindField(it) }
+        ?: hourlyToday.firstNotNullOfOrNull { forecastWindField(it) }
+        ?: weather.currentFields.firstOrNull { it.label.contains("wind speed", true) }
+    val windBearingField = dailyToday?.let { forecastWindBearingField(it) }
+        ?: hourlyToday.firstNotNullOfOrNull { forecastWindBearingField(it) }
+    val condition = dailyToday?.condition
+        ?: hourlyToday.firstOrNull { it.condition != null }?.condition
+        ?: weather.condition.takeIf { it.isNotBlank() }
+    if (dailyToday == null && hourlyToday.isEmpty() && todaySensors.isEmpty()) return
+
+    val summaryFields = mutableListOf<WeatherField>()
+    precipField?.let { summaryFields += WeatherField("Precipitation chance", precipText(it)) }
+    windField?.let { summaryFields += WeatherField("Wind", windText(it, windBearingField, windUnit)) }
+    todaySensors.firstOrNull { it.name.contains("sunrise", true) || it.entityId.contains("sunrise", true) }?.let {
+        summaryFields += WeatherField("Sunrise", formatSensorTime(it.value))
+    }
+    todaySensors.firstOrNull { it.name.contains("sunset", true) || it.entityId.contains("sunset", true) }?.let {
+        summaryFields += WeatherField("Sunset", formatSensorTime(it.value))
+    }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Today", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f), maxLines = 1)
+                Text(
+                    java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()).format(refDate),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            if (condition != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(weatherEmoji(condition), style = MaterialTheme.typography.headlineLarge)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        condition.replace('-', ' ').replaceFirstChar { it.uppercase() },
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1
+                    )
+                }
+            }
+            if (highValue != null || lowValue != null) {
+                val parts = buildList {
+                    highValue?.let { add("High ${formatTemperatureValue(it, temperatureUnit)}") }
+                    lowValue?.let { add("Low ${formatTemperatureValue(it, temperatureUnit)}") }
+                }
+                Text(parts.joinToString("  ·  "), style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+            }
+            if (summaryFields.isNotEmpty()) WeatherFieldsGrid(summaryFields)
+        }
+    }
+}
+
+@Composable
+private fun HourlyForecastStrip(
+    forecast: List<WeatherForecastEntry>,
+    temperatureUnit: String,
+    windUnit: String
+) {
+    val temps = forecast.mapNotNull { forecastTemperature(it) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        WeatherSectionHeader(title, forecast.size, expanded, onToggle)
-        if (expanded) {
-            forecast.forEach { entry ->
-                val high = entry.fields.firstOrNull { it.label.equals("Temperature", true) || it.label.equals("High temperature", true) || it.label.equals("Temperature high", true) }
-                val low = entry.fields.firstOrNull { it.label.equals("Templow", true) || it.label.equals("Low temperature", true) || it.label.equals("Temperature low", true) || it.label.equals("Apparent temperature low", true) || it.label.equals("Overnight low temperature", true) }
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(if (daily) formatForecastDay(entry.dateTime) else formatForecastDate(entry.dateTime), style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
-                        entry.condition?.let {
-                            Text("${weatherEmoji(it)}  ${it.replace('-', ' ').replaceFirstChar { ch -> ch.uppercase() }}", maxLines = 1, softWrap = false)
-                        }
-                        if (daily && (high != null || low != null)) {
-                            val parts = buildList {
-                                high?.let { add("High ${it.value}${if (it.unit.isBlank()) "" else " ${it.unit}"}") }
-                                low?.let { add("Low ${it.value}${if (it.unit.isBlank()) "" else " ${it.unit}"}") }
-                            }
-                            Text(parts.joinToString("  ·  "), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
-                        }
-                        WeatherFieldsGrid(entry.fields)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Hourly", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f), maxLines = 1)
+            if (temps.isNotEmpty()) {
+                Text(
+                    "Low ${formatTemperatureValue(temps.min(), temperatureUnit)} · High ${formatTemperatureValue(temps.max(), temperatureUnit)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp)
+        ) {
+            itemsIndexed(forecast, key = { index, entry -> "$index-${entry.dateTime}" }) { index, entry ->
+                val tempField = forecastTemperatureField(entry)
+                val precipField = forecastPrecipField(entry)
+                Card(Modifier.width(100.dp).height(190.dp)) {
+                    Column(
+                        Modifier.fillMaxSize().padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            if (index == 0) "Now" else formatForecastHour(entry.dateTime),
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1
+                        )
+                        Text(entry.condition?.let { weatherEmoji(it) } ?: "🌤️", style = MaterialTheme.typography.headlineLarge)
+                        Text(
+                            tempField?.let { formatTemperatureField(it, temperatureUnit) } ?: "—",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                        Text("💧 ${precipField?.let { precipText(it) } ?: "—"}", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Text(
+                            forecastWindField(entry)?.let { "🌬️ ${windText(it, forecastWindBearingField(entry), windUnit)}" } ?: "🌬️ —",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
+                        Text(
+                            entry.condition?.replace('-', ' ')?.replaceFirstChar { it.uppercase() } ?: "—",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2
+                        )
                     }
                 }
             }
@@ -799,81 +892,149 @@ private fun ForecastSection(
 }
 
 @Composable
-private fun HourlyTemperatureChart(forecast: List<WeatherForecastEntry>) {
-    val temperatures = forecast.mapNotNull { entry ->
-        entry.fields.firstOrNull { it.label.equals("Temperature", true) }?.value?.toDoubleOrNull()
-    }
-    if (temperatures.size < 2) return
-    val precipProbabilities = forecast.map { entry ->
-        entry.fields.firstOrNull { it.label.contains("precipitation probability", true) }?.value?.toDoubleOrNull() ?: 0.0
-    }
-    val precipMax = precipProbabilities.maxOrNull() ?: 0.0
-    val precipScale = if (precipMax > 1.0) 100.0 else 1.0
-    val temperatureUnit = forecast.firstNotNullOfOrNull { entry ->
-        entry.fields.firstOrNull { it.label.equals("Temperature", true) }?.unit
-    }.orEmpty()
-    val min = temperatures.min()
-    val max = temperatures.max()
-    val lineColor = MaterialTheme.colorScheme.primary
-    val barColor = MaterialTheme.colorScheme.secondary
-    val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
-
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Hourly temperature", style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
-            Text(
-                "Low ${formatNumber(min)}${temperatureUnit} · High ${formatNumber(max)}${temperatureUnit}" +
-                    if (precipMax > 0) " · Max precip. chance ${formatNumber(precipMax / precipScale * 100.0)}%" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-            Canvas(
-                Modifier.fillMaxWidth().height(150.dp)
-            ) {
-                val w = size.width
-                val h = size.height
-                val topPad = h * 0.12f
-                val bottomPad = h * 0.08f
-                val usable = h - topPad - bottomPad
-                for (i in 0..3) {
-                    val y = topPad + usable * i / 3f
-                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
-                }
-                val span = (max - min).takeIf { it > 0.0 } ?: 1.0
-                val stepX = w / (temperatures.lastIndex).coerceAtLeast(1)
-                // Precipitation chance bars along the bottom.
-                if (precipMax > 0.0) {
-                    val barWidth = (stepX * 0.55f).coerceAtLeast(2f)
-                    precipProbabilities.forEachIndexed { index, value ->
-                        val fraction = (value / (precipScale)).coerceIn(0.0, 1.0).toFloat()
-                        val barHeight = (h * 0.30f * fraction).coerceAtLeast(1f)
-                        val x = index * stepX + (stepX - barWidth) / 2f
-                        drawRect(
-                            color = barColor.copy(alpha = 0.45f),
-                            topLeft = Offset(x, h - barHeight),
-                            size = Size(barWidth, barHeight)
+private fun DailyForecastStrip(
+    forecast: List<WeatherForecastEntry>,
+    temperatureUnit: String,
+    windUnit: String
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Daily", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp)
+        ) {
+            itemsIndexed(forecast, key = { index, entry -> "$index-${entry.dateTime}" }) { index, entry ->
+                val highField = forecastHighField(entry)
+                val lowField = forecastLowField(entry)
+                val precipField = forecastPrecipField(entry)
+                Card(Modifier.width(132.dp).height(196.dp)) {
+                    Column(
+                        Modifier.fillMaxSize().padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            if (index == 0) "Today" else formatForecastDay(entry.dateTime),
+                            style = MaterialTheme.typography.titleSmall,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2
+                        )
+                        Text(entry.condition?.let { weatherEmoji(it) } ?: "🌤️", style = MaterialTheme.typography.headlineLarge)
+                        Text(
+                            entry.condition?.replace('-', ' ')?.replaceFirstChar { it.uppercase() } ?: "—",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2
+                        )
+                        val highText = highField?.let { formatTemperatureField(it, temperatureUnit) } ?: "—"
+                        val lowText = lowField?.let { formatTemperatureField(it, temperatureUnit) } ?: "—"
+                        Text("↑ $highText", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                        Text("↓ $lowText", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.secondary, maxLines = 1)
+                        Text("💧 ${precipField?.let { precipText(it) } ?: "—"}", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Text(
+                            forecastWindField(entry)?.let { "🌬️ ${windText(it, forecastWindBearingField(entry), windUnit)}" } ?: "🌬️ —",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
                         )
                     }
                 }
-                val points = temperatures.mapIndexed { index, value ->
-                    val fraction = ((value - min) / span).toFloat()
-                    Offset(index * stepX, topPad + usable * (1f - fraction))
-                }
-                val path = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(points.first().x, points.first().y)
-                    points.drop(1).forEach { lineTo(it.x, it.y) }
-                }
-                drawPath(path, lineColor, style = Stroke(width = 3f))
-                points.forEach { drawCircle(lineColor, radius = 4f, center = it) }
-            }
-            Row(Modifier.fillMaxWidth()) {
-                Text(formatForecastDate(forecast.first().dateTime), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.weight(1f))
-                Text(formatForecastDate(forecast.last().dateTime), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
+}
+
+private fun forecastInstant(value: String): Instant? =
+    runCatching { Instant.parse(value) }.getOrNull()
+        ?: runCatching { OffsetDateTime.parse(value).toInstant() }.getOrNull()
+        ?: runCatching { LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant() }.getOrNull()
+
+private fun WeatherForecastEntry.fieldByLabels(vararg labels: String): WeatherField? =
+    fields.firstOrNull { field -> labels.any { field.label.equals(it, ignoreCase = true) } }
+
+private fun forecastTemperatureField(entry: WeatherForecastEntry): WeatherField? =
+    entry.fieldByLabels("Temperature", "Apparent temperature")
+
+private fun forecastTemperature(entry: WeatherForecastEntry): Double? =
+    forecastTemperatureField(entry)?.value?.toDoubleOrNull()
+
+private fun forecastHighField(entry: WeatherForecastEntry): WeatherField? =
+    entry.fieldByLabels("Temperature", "High temperature", "Temperature high", "Max temperature", "Maximum temperature")
+
+private fun forecastLowField(entry: WeatherForecastEntry): WeatherField? =
+    entry.fieldByLabels(
+        "Templow", "Low temperature", "Temperature low", "Overnight low temperature",
+        "Min temperature", "Minimum temperature", "Apparent temperature low"
+    )
+
+private fun forecastPrecipField(entry: WeatherForecastEntry): WeatherField? =
+    entry.fields.firstOrNull {
+        it.label.contains("precipitation probability", ignoreCase = true) ||
+            it.label.equals("Precipitation chance", ignoreCase = true)
+    }
+
+private fun forecastWindField(entry: WeatherForecastEntry): WeatherField? =
+    entry.fields.firstOrNull { it.label.contains("wind speed", ignoreCase = true) }
+
+private fun forecastWindBearingField(entry: WeatherForecastEntry): WeatherField? =
+    entry.fields.firstOrNull { it.label.contains("wind bearing", ignoreCase = true) }
+
+private fun precipPercent(field: WeatherField): Int? {
+    val raw = field.value.toDoubleOrNull() ?: return null
+    val pct = if (raw <= 1.0) raw * 100.0 else raw
+    return Math.round(pct).toInt()
+}
+
+private fun precipText(field: WeatherField): String = "${precipPercent(field) ?: field.value}%"
+
+private fun formatTemperatureValue(value: Double, unit: String): String {
+    val number = formatNumber(value)
+    return if (unit.isBlank()) number else if (unit.startsWith("°")) "$number$unit" else "$number $unit"
+}
+
+private fun formatTemperatureField(field: WeatherField, fallbackUnit: String): String {
+    val parsed = field.value.toDoubleOrNull()
+    return if (parsed != null) {
+        formatTemperatureValue(parsed, field.unit.ifBlank { fallbackUnit })
+    } else if (field.unit.isNotBlank()) {
+        "${field.value} ${field.unit}"
+    } else if (fallbackUnit.isNotBlank() && !fallbackUnit.startsWith("°")) {
+        "${field.value} $fallbackUnit"
+    } else {
+        "${field.value}$fallbackUnit"
+    }
+}
+
+private fun compassDirection(degrees: Double): String {
+    val normalized = ((degrees % 360.0) + 360.0) % 360.0
+    val index = (((normalized + 22.5) / 45.0).toInt()) % 8
+    return arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[index]
+}
+
+private fun windText(field: WeatherField, bearingField: WeatherField?, fallbackUnit: String): String {
+    val parsed = field.value.toDoubleOrNull()
+    val base = if (parsed != null) {
+        val unit = field.unit.ifBlank { fallbackUnit }
+        if (unit.isBlank()) formatNumber(parsed) else "${formatNumber(parsed)} $unit"
+    } else {
+        listOf(field.value, field.unit.ifBlank { fallbackUnit }).filter { it.isNotBlank() }.joinToString(" ")
+    }
+    val bearing = bearingField?.value?.toDoubleOrNull() ?: return base
+    return "$base ${compassDirection(bearing)}"
+}
+
+private fun formatSensorTime(value: String): String {
+    val instant = forecastInstant(value) ?: return value
+    return java.time.format.DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+        .withZone(ZoneId.systemDefault())
+        .format(instant)
+}
+
+private fun formatForecastHour(value: String): String {
+    val instant = forecastInstant(value) ?: return value.replace('T', ' ')
+    val zoned = instant.atZone(ZoneId.systemDefault())
+    val pattern = if (zoned.hour == 0) "EEE" else "h a"
+    return java.time.format.DateTimeFormatter.ofPattern(pattern, Locale.getDefault()).format(zoned)
 }
 
 private fun formatNumber(value: Double): String =
