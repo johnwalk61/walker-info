@@ -25,8 +25,8 @@
             </intent-filter>
         </activity>
         <receiver
-            android:name=".widget.WalkerWidgetProvider"
-            android:exported="false"
+            android:name=".widget.WalkerWidgetReceiver"
+            android:exported="true"
             android:label="Walker Info">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
