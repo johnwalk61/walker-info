@@ -133,6 +133,7 @@ fun App(
     var zoomRequest by remember { mutableStateOf(0) }
     var url by remember { mutableStateOf(repository.getUrl()) }
     var token by remember { mutableStateOf(repository.getToken()) }
+    var frigateUrl by remember { mutableStateOf(getFrigateUrl(appContext)) }
     var appUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     var updateDismissed by remember { mutableStateOf(false) }
     var lastUpdateCheck by remember { mutableLongStateOf(0L) }
@@ -328,6 +329,13 @@ fun App(
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true
                     )
+                    OutlinedTextField(
+                        value = frigateUrl,
+                        onValueChange = { frigateUrl = it },
+                        label = { Text("Frigate URL") },
+                        placeholder = { Text("https://frigate.example.com") },
+                        singleLine = true
+                    )
                     if (url.startsWith("http://", ignoreCase = true)) {
                         Text(
                             "HTTP sends your token unencrypted. Use HTTPS outside a trusted local network.",
@@ -340,6 +348,7 @@ fun App(
             confirmButton = {
                 Button(onClick = {
                     repository.saveCredentials(url, token)
+                    setFrigateUrl(appContext, frigateUrl)
                     repository.disconnect()
                     repository.connect { status = it }
                     settingsOpen = false
@@ -364,7 +373,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.29
+                    """Version 2.30
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and horizontally scrolling hourly and daily forecasts (temperature, conditions, precipitation, high/low, and wind).
 
@@ -1109,12 +1118,22 @@ private fun launchArloApp(context: Context): Boolean {
     return false
 }
 
+private fun getFrigateUrl(context: Context): String {
+    val prefs = context.getSharedPreferences("walker_info_preferences", Context.MODE_PRIVATE)
+    return prefs.getString("frigate_url", "https://frigate.johnwalker.ca") ?: "https://frigate.johnwalker.ca"
+}
+
+private fun setFrigateUrl(context: Context, value: String) {
+    val prefs = context.getSharedPreferences("walker_info_preferences", Context.MODE_PRIVATE)
+    prefs.edit().putString("frigate_url", value.trim()).apply()
+}
+
 private fun launchCameraClick(context: Context, entityId: String) {
     if (entityId.contains("porch", ignoreCase = true) && launchArloApp(context)) {
         return
     }
     try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://frigate.johnwalker.ca")))
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(getFrigateUrl(context))))
     } catch (e: Exception) {
         Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
     }
@@ -1133,7 +1152,7 @@ private fun FrigateStrip(cameras: List<String>, repository: HomeAssistantReposit
                 Spacer(Modifier.width(8.dp))
                 OutlinedButton(onClick = {
                     try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://frigate.johnwalker.ca")))
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(getFrigateUrl(context))))
                     } catch (e: Exception) {
                         Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
                     }
