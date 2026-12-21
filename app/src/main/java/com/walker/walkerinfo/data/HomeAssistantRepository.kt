@@ -532,16 +532,20 @@ class HomeAssistantRepository(context: Context) {
             if (label.isNotBlank()) entries += date to label
         }
         entries.sortBy { it.first }
-        fun next(kind: String): WastePickup? {
-            val found = entries.firstOrNull { it.second.contains(kind, ignoreCase = true) } ?: return null
-            return WastePickup(
-                label = found.second,
+        // Soonest three pickups of any kind, chronologically (covers GreenBin/organics-style labels too).
+        _waste.value = entries.take(3).map { (date, label) ->
+            val kind = when {
+                label.contains("Recycling", ignoreCase = true) -> "Recycling"
+                label.contains("Garbage", ignoreCase = true) -> "Garbage"
+                else -> label.substringBefore(",").trim().removeSuffix(" pickup").trim().ifBlank { label }
+            }
+            WastePickup(
+                label = label,
                 kind = kind,
-                dateIso = found.first.toString(),
-                daysUntil = java.time.temporal.ChronoUnit.DAYS.between(today, found.first).toInt()
+                dateIso = date.toString(),
+                daysUntil = java.time.temporal.ChronoUnit.DAYS.between(today, date).toInt()
             )
         }
-        _waste.value = listOfNotNull(next("Garbage"), next("Recycling")).sortedBy { it.dateIso }
         saveCacheIfChanged()
     }
 

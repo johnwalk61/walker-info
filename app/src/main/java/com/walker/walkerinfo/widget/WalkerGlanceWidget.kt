@@ -39,7 +39,7 @@ class WalkerGlanceWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = loadSnapshot(context)
         val weatherText = weatherLine(snapshot)
-        val wasteText = wasteLine(snapshot)
+        val (wasteText, wasteBold) = wasteLine(snapshot)
         val houseBadgeText = houseBadge(snapshot)
         val peopleList = parsePeople(snapshot)
 
@@ -79,6 +79,7 @@ class WalkerGlanceWidget : GlanceAppWidget() {
                             style = TextStyle(
                                 color = GlanceTheme.colors.primary,
                                 fontSize = 13.sp,
+                                fontWeight = if (wasteBold) FontWeight.Bold else FontWeight.Normal,
                             ),
                         )
                         Spacer(modifier = GlanceModifier.height(4.dp))
@@ -177,8 +178,8 @@ class WalkerGlanceWidget : GlanceAppWidget() {
             }.joinToString(" · ")
         }
 
-        private fun wasteLine(snapshot: JSONObject?): String {
-            val waste = snapshot?.optJSONArray("waste") ?: return ""
+        private fun wasteLine(snapshot: JSONObject?): Pair<String, Boolean> {
+            val waste = snapshot?.optJSONArray("waste") ?: return "" to false
             val today = LocalDate.now()
             var bestKind: String? = null
             var bestDays = Long.MAX_VALUE
@@ -194,16 +195,16 @@ class WalkerGlanceWidget : GlanceAppWidget() {
                     bestDate = date
                 }
             }
-            val kind = bestKind ?: return ""
-            val date = bestDate ?: return ""
+            val kind = bestKind ?: return "" to false
+            val date = bestDate ?: return "" to false
             val icon = if (kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
             val rel = when (bestDays) {
                 0L -> "today"
-                1L -> "tomorrow"
+                1L -> "out tonight"
                 else -> "in ${bestDays}d"
             }
             val dateLabel = date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d"))
-            return "$icon $kind: $dateLabel · $rel"
+            return "$icon $kind: $dateLabel · $rel" to (bestDays <= 1)
         }
 
         /** Attention-needed count mirroring the Info tab summary's danger rules. */

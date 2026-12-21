@@ -7,7 +7,7 @@ Kotlin/Jetpack Compose Android app that shows Home Assistant `person.*` users on
 ## Android support
 
 - Minimum Android version: Android 12 (API 31)
-- Release version: 2.39 (`com.walker.walkerinfo`)
+- Release version: 2.40 (`com.walker.walkerinfo`)
 
 ## Home Assistant data expected
 
@@ -30,7 +30,7 @@ The app reconnects automatically after temporary connection loss, retrying with 
 
 ## Pirate Weather
 
-The Weather tab reads `weather.pirateweather` and all `sensor.pirateweather_*` entities exposed by HA. It shows current weather attributes, enabled Pirate Weather sensors, alerts, summaries, and hourly/daily forecasts requested from HA's `weather.get_forecasts` service. The sections are stacked vertically in one scroll, each with a full-width horizontal heading; the long sensor groups (Current measurements, Today, Next 24 hours) start collapsed — tap a heading to expand it. A search box filters sensors by name, entity ID, or value. An hourly temperature chart (with precipitation-chance bars) appears above "Next hours". Forecasts can be refreshed from the Weather tab or the app menu. An optional menu toggle enables notifications when a new Pirate Weather alert appears (checked every 15 minutes in the background). Arrival and weather alerts can each optionally be spoken aloud with text-to-speech (Settings → Notifications, with a Test voice preview).
+The Weather tab reads `weather.pirateweather` and all `sensor.pirateweather_*` entities exposed by HA. It shows current weather attributes, enabled Pirate Weather sensors, alerts, summaries, and hourly/daily forecasts requested from HA's `weather.get_forecasts` service. The sections are stacked vertically in one scroll, each with a full-width horizontal heading; the long sensor groups (Current measurements, Today, Next 24 hours) start collapsed — tap a heading to expand it. A search box filters sensors by name, entity ID, or value. An hourly temperature chart (with precipitation-chance bars) appears above "Next hours". Forecasts can be refreshed from the Weather tab or the app menu. An optional menu toggle enables notifications when a new Pirate Weather alert appears (checked every 15 minutes in the background). Arrival, weather and waste alerts can each optionally be spoken aloud with text-to-speech (Settings → Notifications, with a Test voice preview).
 
 ## Info tab (house status)
 
@@ -43,7 +43,7 @@ The Info tab groups live house sensors with a summary banner at the top (problem
 - **Batteries** — `*_battery` levels and `*_battery_low` sensors, flagging low ones.
 - **Motion** — motion binary sensors (occupancy and camera-only motion excluded).
 
-A waste-collection card shows the next Garbage and Recycling pickups from HA's Waste Collection Schedule sensor, and a house-secured checklist summarizes smoke/CO, doors & locks, water, and batteries. Climate rows include −/+ target-temperature buttons (with a confirmation dialog) that set the thermostat through HA.
+A waste-collection card shows the next three pickups (any stream, full dates, today/tomorrow emphasized) from HA's Waste Collection Schedule sensor, with optional evening-before put-out and next-day bring-back-in reminders. A house-secured checklist summarizes smoke/CO, doors & locks, water, and batteries. Climate rows include −/+ target-temperature buttons (with a confirmation dialog) that set the thermostat through HA.
 
 House items are included in the offline cache, so the Info tab also works from cached data.
 

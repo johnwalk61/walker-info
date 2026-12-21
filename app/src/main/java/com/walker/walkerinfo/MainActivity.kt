@@ -137,12 +137,22 @@ fun App(
     }
     var weatherAlerts by remember { mutableStateOf(com.walker.walkerinfo.data.WeatherAlerts.isEnabled(appContext)) }
     var weatherSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.WeatherAlerts.isSpeakEnabled(appContext)) }
+    var wasteReminders by remember { mutableStateOf(com.walker.walkerinfo.data.WasteReminders.isEnabled(appContext)) }
+    var wasteSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.WasteReminders.isSpeakEnabled(appContext)) }
     val weatherNotifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, true)
             weatherAlerts = true
         } else {
             Toast.makeText(appContext, "Notifications not granted — weather alerts stay off.", Toast.LENGTH_LONG).show()
+        }
+    }
+    val wasteNotifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            com.walker.walkerinfo.data.WasteReminders.setEnabled(appContext, true)
+            wasteReminders = true
+        } else {
+            Toast.makeText(appContext, "Notifications not granted — waste reminders stay off.", Toast.LENGTH_LONG).show()
         }
     }
     var selectedTab by remember { mutableStateOf(0) }
@@ -199,6 +209,25 @@ fun App(
     fun setWeatherSpeakEnabled(enabled: Boolean) {
         com.walker.walkerinfo.data.WeatherAlerts.setSpeakEnabled(appContext, enabled)
         weatherSpeak = enabled
+    }
+
+    fun setWasteRemindersEnabled(enabled: Boolean) {
+        if (!enabled) {
+            com.walker.walkerinfo.data.WasteReminders.setEnabled(appContext, false)
+            wasteReminders = false
+        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            wasteNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            com.walker.walkerinfo.data.WasteReminders.setEnabled(appContext, true)
+            wasteReminders = true
+            Toast.makeText(appContext, "Waste reminders on — checked every 15 minutes.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun setWasteSpeakEnabled(enabled: Boolean) {
+        com.walker.walkerinfo.data.WasteReminders.setSpeakEnabled(appContext, enabled)
+        wasteSpeak = enabled
     }
 
     fun checkForUpdates() {
@@ -458,9 +487,13 @@ fun App(
             onArrivalSpeakChange = { setArrivalSpeakEnabled(it) },
             weatherSpeakOn = weatherSpeak,
             onWeatherSpeakChange = { setWeatherSpeakEnabled(it) },
+            wasteRemindersOn = wasteReminders,
+            onWasteRemindersChange = { setWasteRemindersEnabled(it) },
+            wasteSpeakOn = wasteSpeak,
+            onWasteSpeakChange = { setWasteSpeakEnabled(it) },
             onTestVoice = {
                 updateScope.launch {
-                    Speaker.speak(appContext, "Walker Info test voice. Arrival and weather alert announcements will sound like this.")
+                    Speaker.speak(appContext, "Walker Info test voice. Arrival, weather and waste announcements will sound like this.")
                 }
             },
             onOpenConnection = { settingsPageOpen = false; settingsOpen = true },
@@ -515,6 +548,10 @@ private fun SettingsDialog(
     onArrivalSpeakChange: (Boolean) -> Unit,
     weatherSpeakOn: Boolean,
     onWeatherSpeakChange: (Boolean) -> Unit,
+    wasteRemindersOn: Boolean,
+    onWasteRemindersChange: (Boolean) -> Unit,
+    wasteSpeakOn: Boolean,
+    onWasteSpeakChange: (Boolean) -> Unit,
     onTestVoice: () -> Unit,
     onOpenConnection: () -> Unit,
     onReconnect: () -> Unit,
@@ -541,6 +578,8 @@ private fun SettingsDialog(
                 SettingsSwitchRow("Weather alerts", "New Pirate Weather alerts, checked every 15 minutes", weatherAlertsOn, onWeatherAlertsChange)
                 SettingsSwitchRow("Speak arrival alerts aloud", "Announce arrivals/departures with the device voice", arrivalSpeakOn, onArrivalSpeakChange)
                 SettingsSwitchRow("Speak weather alerts aloud", "Announce new weather alerts with the device voice", weatherSpeakOn, onWeatherSpeakChange)
+                SettingsSwitchRow("Waste reminders", "Put bins out tonight / bring back in — checked every 15 minutes", wasteRemindersOn, onWasteRemindersChange)
+                SettingsSwitchRow("Speak waste reminders aloud", "Announce waste reminders with the device voice", wasteSpeakOn, onWasteSpeakChange)
                 SettingsRow("Test voice", "Hear a sample announcement") { onTestVoice() }
                 Spacer(Modifier.height(10.dp))
                 Text("APPEARANCE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -1587,7 +1626,7 @@ private fun WasteCard(waste: List<WastePickup>) {
             waste.forEach { pickup ->
                 val rel = when (pickup.daysUntil) {
                     0 -> "today"
-                    1 -> "tomorrow"
+                    1 -> "out tonight"
                     else -> "in ${pickup.daysUntil}d"
                 }
                 val dateLabel = runCatching {
@@ -1595,7 +1634,15 @@ private fun WasteCard(waste: List<WastePickup>) {
                         .format(java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.ROOT))
                 }.getOrDefault(pickup.dateIso)
                 val icon = if (pickup.kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
-                Text("$icon ${pickup.kind}: $dateLabel · $rel", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                Text(
+                    "$icon ${pickup.kind}: $dateLabel · $rel",
+                    style = if (pickup.daysUntil <= 1) {
+                        MaterialTheme.typography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    } else {
+                        MaterialTheme.typography.bodyMedium
+                    },
+                    maxLines = 1
+                )
             }
         }
     }
