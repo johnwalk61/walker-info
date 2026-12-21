@@ -180,23 +180,30 @@ class WalkerGlanceWidget : GlanceAppWidget() {
         private fun wasteLine(snapshot: JSONObject?): String {
             val waste = snapshot?.optJSONArray("waste") ?: return ""
             val today = LocalDate.now()
-            var best: Pair<String, Long>? = null
+            var bestKind: String? = null
+            var bestDays = Long.MAX_VALUE
+            var bestDate: LocalDate? = null
             for (i in 0 until waste.length()) {
                 val item = waste.optJSONObject(i) ?: continue
                 val date = runCatching { LocalDate.parse(item.optString("date")) }.getOrNull() ?: continue
                 val days = ChronoUnit.DAYS.between(today, date)
                 if (days < 0) continue
-                val kind = item.optString("kind").ifBlank { "Pickup" }
-                if (best == null || days < best!!.second) best = kind to days
+                if (days < bestDays) {
+                    bestKind = item.optString("kind").ifBlank { "Pickup" }
+                    bestDays = days
+                    bestDate = date
+                }
             }
-            val (kind, days) = best ?: return ""
+            val kind = bestKind ?: return ""
+            val date = bestDate ?: return ""
             val icon = if (kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
-            val rel = when (days) {
+            val rel = when (bestDays) {
                 0L -> "today"
                 1L -> "tomorrow"
-                else -> "in ${days}d"
+                else -> "in ${bestDays}d"
             }
-            return "$icon $kind $rel"
+            val dateLabel = date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d"))
+            return "$icon $kind: $dateLabel · $rel"
         }
 
         /** Attention-needed count mirroring the Info tab summary's danger rules. */

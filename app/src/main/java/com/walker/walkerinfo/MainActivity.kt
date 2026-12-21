@@ -1592,7 +1592,7 @@ private fun WasteCard(waste: List<WastePickup>) {
                 }
                 val dateLabel = runCatching {
                     LocalDate.parse(pickup.dateIso)
-                        .format(java.time.format.DateTimeFormatter.ofPattern("EEE MMM d", Locale.ROOT))
+                        .format(java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.ROOT))
                 }.getOrDefault(pickup.dateIso)
                 val icon = if (pickup.kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
                 Text("$icon ${pickup.kind}: $dateLabel · $rel", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
