@@ -72,6 +72,7 @@ import com.walker.walkerinfo.model.WastePickup
 import com.walker.walkerinfo.ui.theme.WalkerInfoTheme
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
@@ -2012,6 +2013,16 @@ private class PersonCallInfoWindow(map: MapView) : InfoWindow(createPersonInfoLa
     }
 }
 
+// osmdroid's built-in USGS_SAT points at a National Map service that now 404s
+// (and USGS imagery is US-only at street zooms). Esri World Imagery is HTTPS
+// and covers Canada at every zoom; attribution required by Esri's terms.
+private val SatelliteTileSource = XYTileSource(
+    "EsriWorldImagery",
+    1, 19, 256, ".jpg",
+    arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{x}/{y}"),
+    "Tiles © Esri"
+)
+
 @Composable
 private fun PeopleMap(
     people: List<PersonLocation>,
@@ -2030,7 +2041,7 @@ private fun PeopleMap(
         modifier = modifier,
         factory = { context ->
             MapView(context).apply {
-                setTileSource(if (mapStyle == "hybrid") TileSourceFactory.USGS_SAT else TileSourceFactory.MAPNIK)
+                setTileSource(if (mapStyle == "hybrid") SatelliteTileSource else TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
                 controller.setZoom(2.0)
                 controller.setCenter(GeoPoint(20.0, 0.0))
@@ -2039,7 +2050,7 @@ private fun PeopleMap(
         update = { map ->
             if (lastMapStyle != mapStyle) {
                 lastMapStyle = mapStyle
-                map.setTileSource(if (mapStyle == "hybrid") TileSourceFactory.USGS_SAT else TileSourceFactory.MAPNIK)
+                map.setTileSource(if (mapStyle == "hybrid") SatelliteTileSource else TileSourceFactory.MAPNIK)
                 map.invalidate()
             }
             val locatedPeople = people.filter { it.latitude != null && it.longitude != null }
