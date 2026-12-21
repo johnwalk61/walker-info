@@ -7,7 +7,7 @@ Kotlin/Jetpack Compose Android app that shows Home Assistant `person.*` users on
 ## Android support
 
 - Minimum Android version: Android 12 (API 31)
-- Release version: 2.41 (`com.walker.walkerinfo`)
+- Release version: 2.42 (`com.walker.walkerinfo`)
 
 ## Home Assistant data expected
 
@@ -18,7 +18,7 @@ For each HA `person.<slug>` (or friendly name), the app looks up:
 
 It first matches the person entity ID suffix, then tries a slug made from the person's friendly name. For example, `person.john` matches `input_text.john_location_history` and `sensor.john_last_changed`.
 
-Only `person.*` entities can appear as map markers. A marker is shown when that person's HA entity has latitude and longitude attributes. The map fits located people on first load; tapping a person card or marker focuses and highlights them. Marker colors and initials distinguish the people. Cards highlight stale helper timestamps after an hour and very stale ones after a day. The menu also includes a persistent light/dark theme toggle. A who's-home strip above the map summarizes each person (Home or current zone, with a status dot) and tapping a chip focuses that person.
+Only `person.*` entities can appear as map markers. A marker is shown when that person's HA entity has latitude and longitude attributes. The map fits located people on first load; tapping a person card or marker focuses and highlights them. Marker colors and initials distinguish the people. Cards highlight stale helper timestamps after an hour and very stale ones after a day. The menu also includes a persistent light/dark theme toggle. A who's-home strip above the map summarizes each person (Home or current zone, with a status dot) and tapping a chip focuses that person. The map style toggles between standard and satellite (menu). Map popups and person cards include a Navigate button that opens directions in your maps app. The bottom navigation shows badges: a count on Info when house sensors need attention, and the active-alert count on Weather.
 
 ## Home Assistant setup
 
@@ -49,7 +49,7 @@ House items are included in the offline cache, so the Info tab also works from c
 
 ## Home-screen widget
 
-Long-press the home screen → Widgets → Walker Info. The widget shows today's Pirate Weather condition/temperature/high/low and each person's cached location history with its age. It reads the same local cache as the app and updates whenever the app receives new data; it does not connect to Home Assistant on its own. Tap it to open the app. It also shows the next waste pickup and a badge when house sensors need attention.
+Long-press the home screen → Widgets → Walker Info. The widget shows today's Pirate Weather condition/temperature/high/low and each person's cached location history with its age. It reads the same local cache as the app and updates whenever the app receives new data; it does not connect to Home Assistant on its own. Tap it to open the app. It also shows the next waste pickup and a badge when house sensors need attention. The widget follows the system light/dark theme; tapping its weather line opens the Weather tab and tapping a person opens People. Long-pressing the app icon offers Refresh weather and Zoom to people shortcuts.
 
 ## Build and install
 

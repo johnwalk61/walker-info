@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="refresh_weather"
+        android:enabled="true"
+        android:icon="@drawable/walker_globe"
+        android:shortcutShortLabel="@string/shortcut_refresh_short"
+        android:shortcutLongLabel="@string/shortcut_refresh_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.walker.walkerinfo"
+            android:targetClass="com.walker.walkerinfo.MainActivity">
+            <extra android:name="open_tab" android:value="weather" />
+            <extra android:name="action" android:value="refresh_weather" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="zoom_people"
+        android:enabled="true"
+        android:icon="@drawable/walker_globe"
+        android:shortcutShortLabel="@string/shortcut_zoom_short"
+        android:shortcutLongLabel="@string/shortcut_zoom_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.walker.walkerinfo"
+            android:targetClass="com.walker.walkerinfo.MainActivity">
+            <extra android:name="open_tab" android:value="people" />
+            <extra android:name="action" android:value="zoom_people" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>

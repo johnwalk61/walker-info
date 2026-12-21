@@ -1,6 +1,7 @@
 package com.walker.walkerinfo.widget
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -8,7 +9,11 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.action.actionStartActivity
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.provideContent
@@ -48,7 +53,7 @@ class WalkerGlanceWidget : GlanceAppWidget() {
                 Column(
                     modifier = GlanceModifier
                         .fillMaxSize()
-                        .background(Color(0xFF0F172A))
+                        .background(GlanceTheme.colors.surface)
                         .padding(12.dp)
                         .clickable(actionStartActivity<MainActivity>()),
                 ) {
@@ -65,6 +70,11 @@ class WalkerGlanceWidget : GlanceAppWidget() {
 
                     Text(
                         text = weatherText,
+                        modifier = GlanceModifier.clickable(
+                            actionRunCallback<OpenTabCallback>(
+                                actionParametersOf(OpenTabKey to "weather")
+                            )
+                        ),
                         style = TextStyle(
                             color = GlanceTheme.colors.primary,
                             fontSize = 13.sp,
@@ -106,7 +116,13 @@ class WalkerGlanceWidget : GlanceAppWidget() {
                             ),
                         )
                     } else {
-                        Column(modifier = GlanceModifier.fillMaxWidth()) {
+                        Column(
+                            modifier = GlanceModifier.fillMaxWidth().clickable(
+                                actionRunCallback<OpenTabCallback>(
+                                    actionParametersOf(OpenTabKey to "people")
+                                )
+                            )
+                        ) {
                             peopleList.forEach { personLine ->
                                 Text(
                                     text = personLine,
@@ -270,6 +286,19 @@ class WalkerGlanceWidget : GlanceAppWidget() {
                 else -> "${minutes / 1440} d ago"
             }
         }
+    }
+}
+
+private val OpenTabKey = ActionParameters.Key<String>("open_tab")
+
+/** Opens Walker Info on a specific tab (used by the widget's weather/people sections). */
+class OpenTabCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val tab = parameters[OpenTabKey] ?: "people"
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra("open_tab", tab)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }
 }
 

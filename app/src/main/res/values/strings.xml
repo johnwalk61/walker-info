@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Family locations and today\'s weather from the last Home Assistant update</string>
+    <string name="shortcut_refresh_short">Refresh weather</string>
+    <string name="shortcut_refresh_long">Refresh weather forecasts</string>
+    <string name="shortcut_zoom_short">Zoom to people</string>
+    <string name="shortcut_zoom_long">Zoom to people on the map</string>
 </resources>

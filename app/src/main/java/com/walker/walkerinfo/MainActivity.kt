@@ -94,6 +94,8 @@ class MainActivity : ComponentActivity() {
         Configuration.getInstance().load(this, getSharedPreferences("walker_osm", MODE_PRIVATE))
         Configuration.getInstance().userAgentValue = packageName
         repository = HomeAssistantRepository(this)
+        val openTab = intent?.getStringExtra("open_tab") ?: ""
+        val openAction = intent?.getStringExtra("action") ?: ""
         val preferences = getSharedPreferences("walker_info_preferences", MODE_PRIVATE)
         setContent {
             var darkTheme by remember { mutableStateOf(preferences.getBoolean("dark_theme", true)) }
@@ -101,6 +103,8 @@ class MainActivity : ComponentActivity() {
                 App(
                     repository = repository,
                     darkTheme = darkTheme,
+                    initialTab = when (openTab) { "weather" -> 1; "info" -> 2; else -> 0 },
+                    initialAction = openAction,
                     onDarkThemeChange = { enabled ->
                         darkTheme = enabled
                         preferences.edit().putBoolean("dark_theme", enabled).apply()
@@ -116,7 +120,9 @@ class MainActivity : ComponentActivity() {
 fun App(
     repository: HomeAssistantRepository,
     darkTheme: Boolean,
-    onDarkThemeChange: (Boolean) -> Unit
+    onDarkThemeChange: (Boolean) -> Unit,
+    initialTab: Int = 0,
+    initialAction: String = ""
 ) {
     val people by repository.people.collectAsState()
     val weather by repository.weather.collectAsState()
@@ -124,7 +130,21 @@ fun App(
     val cameras by repository.cameras.collectAsState()
     val waste by repository.waste.collectAsState()
     val cacheUpdatedAt by repository.cacheUpdatedAt.collectAsState()
+    val houseDangerCount = house.count { item ->
+        val severity = houseStatusLabel(item).second
+        (item.group == "Smoke & CO (X-Sense)" && item.entityId.contains("alarm_status") && item.state == "on") ||
+            (item.group == "Smoke & CO (X-Sense)" && item.entityId.contains("life_end") && item.state == "on") ||
+            (item.group == "Water & leaks" && item.state == "on") ||
+            (item.group == "Batteries" && severity == 2) ||
+            (item.group == "Doors & locks" && severity == 2)
+    }
+    val weatherAlertCount = weather.alerts.size
     val appContext = LocalContext.current
+    var mapStyle by remember {
+        mutableStateOf(
+            appContext.getSharedPreferences("walker_prefs", Context.MODE_PRIVATE).getString("map_style", "standard") ?: "standard"
+        )
+    }
     var arrivalAlerts by remember { mutableStateOf(com.walker.walkerinfo.data.ArrivalAlerts.isEnabled(appContext)) }
     var arrivalSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.ArrivalAlerts.isSpeakEnabled(appContext)) }
     val notifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -155,7 +175,7 @@ fun App(
             Toast.makeText(appContext, "Notifications not granted — waste reminders stay off.", Toast.LENGTH_LONG).show()
         }
     }
-    var selectedTab by remember { mutableStateOf(0) }
+    var selectedTab by remember { mutableStateOf(initialTab) }
     var status by remember { mutableStateOf("Not connected") }
     var selectedPersonId by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -268,6 +288,14 @@ fun App(
 
     LaunchedEffect(Unit) { repository.connect { status = it } }
 
+    // Deep links from the widget sections and launcher shortcuts.
+    LaunchedEffect(initialAction) {
+        when (initialAction) {
+            "refresh_weather" -> repository.refreshWeatherForecasts()
+            "zoom_people" -> zoomRequest++
+        }
+    }
+
     Scaffold(
         topBar = {
             Column {
@@ -305,6 +333,16 @@ fun App(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text(if (mapStyle == "hybrid") "Map style: Satellite" else "Map style: Standard") },
+                                    onClick = {
+                                        menuOpen = false
+                                        selectedTab = 0
+                                        mapStyle = if (mapStyle == "hybrid") "standard" else "hybrid"
+                                        appContext.getSharedPreferences("walker_prefs", Context.MODE_PRIVATE)
+                                            .edit().putString("map_style", mapStyle).apply()
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text(if (darkTheme) "Switch to light theme" else "Switch to dark theme") },
                                     onClick = { menuOpen = false; onDarkThemeChange(!darkTheme) }
                                 )
@@ -329,13 +367,21 @@ fun App(
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Text("🌤️") },
+                    icon = {
+                        BadgedBox(badge = {
+                            if (weatherAlertCount > 0) Badge { Text("$weatherAlertCount") }
+                        }) { Text("🌤️") }
+                    },
                     label = { Text("Weather") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Text("🏠") },
+                    icon = {
+                        BadgedBox(badge = {
+                            if (houseDangerCount > 0) Badge { Text("$houseDangerCount") }
+                        }) { Text("🏠") }
+                    },
                     label = { Text("Info") }
                 )
             }
@@ -371,6 +417,7 @@ fun App(
                             zoomRequest = zoomRequest,
                             selectedPersonId = selectedPersonId,
                             onPersonSelected = { selectedPersonId = it },
+                            mapStyle = mapStyle,
                             modifier = Modifier.weight(0.36f).fillMaxWidth().padding(horizontal = 10.dp)
                         )
                         PeopleHistory(
@@ -1897,6 +1944,12 @@ private class PersonCallInfoWindow(map: MapView) : InfoWindow(createPersonInfoLa
             callButton.setOnClickListener { dialNumber(context, phone) }
             textButton.setOnClickListener { textNumber(context, phone) }
         }
+        val navButton = mView.findViewById<AndroidButton>(ID_NAVIGATE)
+        navButton.visibility = View.VISIBLE
+        navButton.setOnClickListener {
+            val point = marker.position
+            navigateToPerson(context, point.latitude, point.longitude, marker.title ?: "")
+        }
         @Suppress("UNUSED_EXPRESSION") density
     }
 
@@ -1907,6 +1960,7 @@ private class PersonCallInfoWindow(map: MapView) : InfoWindow(createPersonInfoLa
         private const val ID_SNIPPET = 1002
         private const val ID_CALL = 1003
         private const val ID_TEXT = 1004
+        private const val ID_NAVIGATE = 1005
 
         private fun createPersonInfoLayout(context: Context): View {
             val density = context.resources.displayMetrics.density
@@ -1944,6 +1998,11 @@ private class PersonCallInfoWindow(map: MapView) : InfoWindow(createPersonInfoLa
                     text = "💬 Text"
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 })
+                addView(AndroidButton(context).apply {
+                    id = ID_NAVIGATE
+                    text = "🧭 Navigate"
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                })
             }
             root.addView(title)
             root.addView(snippet)
@@ -1959,23 +2018,30 @@ private fun PeopleMap(
     zoomRequest: Int,
     selectedPersonId: String?,
     onPersonSelected: (String?) -> Unit,
+    mapStyle: String = "standard",
     modifier: Modifier = Modifier
 ) {
     var lastFitSignature by remember { mutableStateOf("") }
     var lastFitRequest by remember { mutableStateOf(-1) }
     var lastSelectedPersonId by remember { mutableStateOf<String?>(null) }
+    var lastMapStyle by remember { mutableStateOf("") }
     val phoneResolver = rememberPersonPhoneResolver(people)
     AndroidView(
         modifier = modifier,
         factory = { context ->
             MapView(context).apply {
-                setTileSource(TileSourceFactory.MAPNIK)
+                setTileSource(if (mapStyle == "hybrid") TileSourceFactory.USGS_SAT else TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
                 controller.setZoom(2.0)
                 controller.setCenter(GeoPoint(20.0, 0.0))
             }
         },
         update = { map ->
+            if (lastMapStyle != mapStyle) {
+                lastMapStyle = mapStyle
+                map.setTileSource(if (mapStyle == "hybrid") TileSourceFactory.USGS_SAT else TileSourceFactory.MAPNIK)
+                map.invalidate()
+            }
             val locatedPeople = people.filter { it.latitude != null && it.longitude != null }
             map.overlays.removeAll { it is Marker }
             locatedPeople.forEachIndexed { index, person ->
@@ -2386,6 +2452,16 @@ private fun computeDriveTime(homeLat: Double, homeLon: Double, lat: Double, lon:
     } catch (e: Exception) {
         null
     }
+}
+
+private fun navigateToPerson(context: Context, latitude: Double?, longitude: Double?, label: String) {
+    if (latitude == null || longitude == null) {
+        Toast.makeText(context, "No location for $label", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val uri = Uri.parse("geo:$latitude,$longitude?q=$latitude,$longitude(${Uri.encode(label)})")
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { Toast.makeText(context, "No maps app available", Toast.LENGTH_SHORT).show() }
 }
 
 private fun dialNumber(context: Context, number: String) {
