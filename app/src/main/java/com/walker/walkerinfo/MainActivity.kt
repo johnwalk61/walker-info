@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.walker.walkerinfo.data.HomeAssistantRepository
+import com.walker.walkerinfo.data.Speaker
 import com.walker.walkerinfo.model.HouseStatusItem
 import com.walker.walkerinfo.model.PersonLocation
 import com.walker.walkerinfo.model.TimelineEntry
@@ -125,6 +126,7 @@ fun App(
     val cacheUpdatedAt by repository.cacheUpdatedAt.collectAsState()
     val appContext = LocalContext.current
     var arrivalAlerts by remember { mutableStateOf(com.walker.walkerinfo.data.ArrivalAlerts.isEnabled(appContext)) }
+    var arrivalSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.ArrivalAlerts.isSpeakEnabled(appContext)) }
     val notifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             com.walker.walkerinfo.data.ArrivalAlerts.setEnabled(appContext, true)
@@ -134,6 +136,7 @@ fun App(
         }
     }
     var weatherAlerts by remember { mutableStateOf(com.walker.walkerinfo.data.WeatherAlerts.isEnabled(appContext)) }
+    var weatherSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.WeatherAlerts.isSpeakEnabled(appContext)) }
     val weatherNotifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, true)
@@ -186,6 +189,16 @@ fun App(
             weatherAlerts = true
             Toast.makeText(appContext, "Weather alerts on — checked every 15 minutes.", Toast.LENGTH_LONG).show()
         }
+    }
+
+    fun setArrivalSpeakEnabled(enabled: Boolean) {
+        com.walker.walkerinfo.data.ArrivalAlerts.setSpeakEnabled(appContext, enabled)
+        arrivalSpeak = enabled
+    }
+
+    fun setWeatherSpeakEnabled(enabled: Boolean) {
+        com.walker.walkerinfo.data.WeatherAlerts.setSpeakEnabled(appContext, enabled)
+        weatherSpeak = enabled
     }
 
     fun checkForUpdates() {
@@ -441,6 +454,15 @@ fun App(
             onArrivalAlertsChange = { setArrivalAlertsEnabled(it) },
             weatherAlertsOn = weatherAlerts,
             onWeatherAlertsChange = { setWeatherAlertsEnabled(it) },
+            arrivalSpeakOn = arrivalSpeak,
+            onArrivalSpeakChange = { setArrivalSpeakEnabled(it) },
+            weatherSpeakOn = weatherSpeak,
+            onWeatherSpeakChange = { setWeatherSpeakEnabled(it) },
+            onTestVoice = {
+                updateScope.launch {
+                    Speaker.speak(appContext, "Walker Info test voice. Arrival and weather alert announcements will sound like this.")
+                }
+            },
             onOpenConnection = { settingsPageOpen = false; settingsOpen = true },
             onReconnect = { reconnectRepository() },
             onCheckForUpdates = { checkForUpdates() },
@@ -469,7 +491,7 @@ fun App(
                 Text(
                     """Version ${UpdateChecker.installedVersion(appContext)}
 
-Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and horizontally scrolling hourly and daily forecasts (temperature, conditions, precipitation, high/low, and wind).
+Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes, each optionally spoken aloud. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and horizontally scrolling hourly and daily forecasts (temperature, conditions, precipitation, high/low, and wind).
 
 Developed by John Walker
 
@@ -489,6 +511,11 @@ private fun SettingsDialog(
     onArrivalAlertsChange: (Boolean) -> Unit,
     weatherAlertsOn: Boolean,
     onWeatherAlertsChange: (Boolean) -> Unit,
+    arrivalSpeakOn: Boolean,
+    onArrivalSpeakChange: (Boolean) -> Unit,
+    weatherSpeakOn: Boolean,
+    onWeatherSpeakChange: (Boolean) -> Unit,
+    onTestVoice: () -> Unit,
     onOpenConnection: () -> Unit,
     onReconnect: () -> Unit,
     onCheckForUpdates: () -> Unit,
@@ -512,6 +539,9 @@ private fun SettingsDialog(
                 Text("NOTIFICATIONS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 SettingsSwitchRow("Arrival alerts", "Arrived/left home, checked every 15 minutes", arrivalAlertsOn, onArrivalAlertsChange)
                 SettingsSwitchRow("Weather alerts", "New Pirate Weather alerts, checked every 15 minutes", weatherAlertsOn, onWeatherAlertsChange)
+                SettingsSwitchRow("Speak arrival alerts aloud", "Announce arrivals/departures with the device voice", arrivalSpeakOn, onArrivalSpeakChange)
+                SettingsSwitchRow("Speak weather alerts aloud", "Announce new weather alerts with the device voice", weatherSpeakOn, onWeatherSpeakChange)
+                SettingsRow("Test voice", "Hear a sample announcement") { onTestVoice() }
                 Spacer(Modifier.height(10.dp))
                 Text("APPEARANCE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 SettingsSwitchRow("Dark theme", "Light or dark app theme", darkTheme, onDarkThemeChange)

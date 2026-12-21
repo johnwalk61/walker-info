@@ -30,6 +30,13 @@ object WeatherAlerts {
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("enabled", false)
 
+    fun isSpeakEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("speak_aloud", false)
+
+    fun setSpeakEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("speak_aloud", enabled).apply()
+    }
+
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply()
         val manager = WorkManager.getInstance(context.applicationContext)
@@ -114,7 +121,7 @@ class WeatherAlertCheckWorker(context: Context, params: WorkerParameters) : Coro
         }
     }
 
-    private fun notify(context: Context, title: String, body: String, id: Int) {
+    private suspend fun notify(context: Context, title: String, body: String, id: Int) {
         val channelId = "weather_alerts"
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(channelId) == null) {
@@ -139,6 +146,9 @@ class WeatherAlertCheckWorker(context: Context, params: WorkerParameters) : Coro
             NotificationManagerCompat.from(context).notify(id, notification)
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS not granted yet.
+        }
+        if (WeatherAlerts.isSpeakEnabled(context)) {
+            Speaker.speak(context, "$title. $body")
         }
     }
 
