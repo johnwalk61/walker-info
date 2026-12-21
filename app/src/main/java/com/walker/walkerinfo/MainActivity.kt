@@ -315,55 +315,67 @@ fun App(
                 )
             }
             if (selectedTab == 0) {
-                if (people.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        people.forEach { person ->
-                            val isHome = person.state == "home"
-                            Surface(
-                                color = if (isHome) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.clickable { selectedPersonId = person.entityId }
-                            ) {
-                                Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        color = if (isHome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        shape = CircleShape,
-                                        modifier = Modifier.size(10.dp)
-                                    ) {}
-                                    Spacer(Modifier.width(7.dp))
-                                    Column {
-                                        Text(person.friendlyName, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                                        Text(
-                                            if (isHome) "Home" else person.state.replace('_', ' ').replaceFirstChar { it.uppercase() },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1
-                                        )
+                // The strip is drawn last inside the Box (on top) with space
+                // reserved for it in the inner Column: the osmdroid AndroidView
+                // map can paint over earlier siblings, which hid the strip
+                // when it was a plain Column child above the map.
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Column(Modifier.fillMaxSize()) {
+                        if (people.isNotEmpty()) {
+                            Spacer(Modifier.height(56.dp))
+                        }
+                        PeopleMap(
+                            people = people,
+                            zoomRequest = zoomRequest,
+                            selectedPersonId = selectedPersonId,
+                            onPersonSelected = { selectedPersonId = it },
+                            modifier = Modifier.weight(0.36f).fillMaxWidth().padding(horizontal = 10.dp)
+                        )
+                        PeopleHistory(
+                            people = people,
+                            selectedPersonId = selectedPersonId,
+                            onPersonSelected = { selectedPersonId = it },
+                            repository = repository,
+                            modifier = Modifier.weight(0.64f).fillMaxWidth()
+                        )
+                    }
+                    if (people.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            people.forEach { person ->
+                                val isHome = person.state == "home"
+                                Surface(
+                                    color = if (isHome) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.clickable { selectedPersonId = person.entityId }
+                                ) {
+                                    Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(
+                                            color = if (isHome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            shape = CircleShape,
+                                            modifier = Modifier.size(10.dp)
+                                        ) {}
+                                        Spacer(Modifier.width(7.dp))
+                                        Column {
+                                            Text(person.friendlyName, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                            Text(
+                                                if (isHome) "Home" else person.state.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                PeopleMap(
-                    people = people,
-                    zoomRequest = zoomRequest,
-                    selectedPersonId = selectedPersonId,
-                    onPersonSelected = { selectedPersonId = it },
-                    modifier = Modifier.weight(0.33f).fillMaxWidth().padding(horizontal = 10.dp)
-                )
-                PeopleHistory(
-                    people = people,
-                    selectedPersonId = selectedPersonId,
-                    onPersonSelected = { selectedPersonId = it },
-                    repository = repository,
-                    modifier = Modifier.weight(0.67f).fillMaxWidth()
-                )
             } else if (selectedTab == 1) {
                 PirateWeatherScreen(
                     weather = weather,
