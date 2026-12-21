@@ -135,6 +135,12 @@ class HomeAssistantRepository(context: Context) {
     private var dailyForecast: List<WeatherForecastEntry> = emptyList()
     private var forecastLoading = false
     private var forecastError: String? = null
+    // True while a forecast fetch (including retries) is running; only touched under synchronized(states).
+    private var forecastInFlight = false
+    // Bumped on every new fetch and on connect/disconnect so a stale fetch thread can abandon its results.
+    private var forecastRunId = 0
+    // Last known availability of weather.pirateweather, to refetch forecasts when it recovers.
+    private var weatherWasUnavailable = false
 
     fun getUrl(): String = prefs.getString("url", "") ?: ""
     fun getToken(): String = prefs.getString("token", "") ?: ""
@@ -147,6 +153,12 @@ class HomeAssistantRepository(context: Context) {
         shouldReconnect = true
         reconnectAttempt = 0
         cancelScheduledReconnect()
+        synchronized(states) {
+            // Invalidate any forecast fetch still running for the old connection.
+            forecastRunId++
+            forecastInFlight = false
+            forecastLoading = false
+        }
         connectionGeneration++
         socket?.cancel()
         socket = null
@@ -261,6 +273,12 @@ class HomeAssistantRepository(context: Context) {
     fun disconnect() {
         shouldReconnect = false
         cancelScheduledReconnect()
+        synchronized(states) {
+            // Invalidate any forecast fetch still running for the old connection.
+            forecastRunId++
+            forecastInFlight = false
+            forecastLoading = false
+        }
         connectionGeneration++
         socket?.close(1000, "closed by user")
         socket = null
@@ -519,8 +537,9 @@ class HomeAssistantRepository(context: Context) {
             ?.toList()
             .orEmpty()
 
+        val available = weatherState != null && weatherState.optString("state") !in setOf("unknown", "unavailable")
         _weather.value = PirateWeatherData(
-            available = weatherState != null && weatherState.optString("state") !in setOf("unknown", "unavailable"),
+            available = available,
             condition = weatherState?.optString("state").orEmpty(),
             currentFields = currentFields,
             sensors = sensors,
@@ -532,26 +551,75 @@ class HomeAssistantRepository(context: Context) {
             forecastError = forecastError
         )
         saveCacheIfChanged()
+        // HA returns 500 for weather.get_forecasts while weather.pirateweather is
+        // unavailable, so refetch as soon as the entity comes back. Callers hold
+        // synchronized(states); refreshWeatherForecasts re-acquires it (reentrant).
+        if (available && weatherWasUnavailable) {
+            weatherWasUnavailable = false
+            refreshWeatherForecasts()
+        } else if (!available) {
+            weatherWasUnavailable = true
+        }
     }
 
     fun refreshWeatherForecasts() {
         val baseUrl = getUrl()
         val token = getToken()
         if (baseUrl.isBlank() || token.isBlank()) return
+        val runId: Int
         synchronized(states) {
+            if (forecastInFlight) return
+            forecastInFlight = true
             forecastLoading = true
             forecastError = null
+            runId = ++forecastRunId
             publishWeather()
         }
         Thread {
-            val (hourly, hourlyError) = fetchForecast(baseUrl, token, "hourly")
-            val (daily, dailyError) = fetchForecast(baseUrl, token, "daily")
-            synchronized(states) {
-                hourlyForecast = hourly
-                dailyForecast = daily
-                forecastLoading = false
-                forecastError = listOfNotNull(hourlyError, dailyError).distinct().joinToString("; ").ifBlank { null }
-                publishWeather()
+            var hourlyResult: Pair<List<WeatherForecastEntry>, String?>? = null
+            var dailyResult: Pair<List<WeatherForecastEntry>, String?>? = null
+            // Retry failed types only. Short backoff covers HA still starting up;
+            // publishWeather refetches when the entity leaves "unavailable" again.
+            val retryDelaysMs = listOf(5_000L, 20_000L)
+            var attempt = 0
+            var aborted = false
+            while (true) {
+                synchronized(states) { aborted = runId != forecastRunId }
+                if (aborted) break
+                if (hourlyResult == null || hourlyResult?.second != null) {
+                    hourlyResult = fetchForecast(baseUrl, token, "hourly")
+                }
+                if (dailyResult == null || dailyResult?.second != null) {
+                    dailyResult = fetchForecast(baseUrl, token, "daily")
+                }
+                if (hourlyResult?.second == null && dailyResult?.second == null) break
+                if (attempt >= retryDelaysMs.size) break
+                try {
+                    Thread.sleep(retryDelaysMs[attempt])
+                } catch (e: InterruptedException) {
+                    break
+                }
+                attempt++
+            }
+            if (!aborted) {
+                synchronized(states) {
+                    if (runId == forecastRunId) {
+                        // Keep the previous forecast for any type that failed.
+                        hourlyResult?.let { (entries, error) -> if (error == null) hourlyForecast = entries }
+                        dailyResult?.let { (entries, error) -> if (error == null) dailyForecast = entries }
+                        val errorText = listOfNotNull(hourlyResult?.second, dailyResult?.second)
+                            .distinct().joinToString("; ")
+                        forecastError = when {
+                            errorText.isBlank() -> null
+                            hourlyForecast.isNotEmpty() || dailyForecast.isNotEmpty() ->
+                                "$errorText (previous forecast kept)"
+                            else -> errorText
+                        }
+                        forecastLoading = false
+                        forecastInFlight = false
+                        publishWeather()
+                    }
+                }
             }
         }.start()
     }
@@ -570,7 +638,10 @@ class HomeAssistantRepository(context: Context) {
                 .build()
             client.newCall(request).execute().use { response ->
                 val responseText = response.body?.string().orEmpty()
-                if (!response.isSuccessful) return@use emptyList<WeatherForecastEntry>() to "${type.replaceFirstChar { it.uppercase() }} forecast request failed (${response.code})"
+                if (!response.isSuccessful) {
+                    val snippet = responseText.replace(Regex("\\s+"), " ").trim().take(140).ifBlank { "no response body" }
+                    return@use emptyList<WeatherForecastEntry>() to "${type.replaceFirstChar { it.uppercase() }} forecast request failed (${response.code}): $snippet"
+                }
                 val root = JSONObject(responseText)
                 val forecastArray = findForecastArray(root)
                     ?: return@use emptyList<WeatherForecastEntry>() to "No ${type} forecast returned by Home Assistant"
