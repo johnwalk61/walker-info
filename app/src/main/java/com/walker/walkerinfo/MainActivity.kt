@@ -72,7 +72,8 @@ import com.walker.walkerinfo.model.WastePickup
 import com.walker.walkerinfo.ui.theme.WalkerInfoTheme
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
@@ -2016,12 +2017,23 @@ private class PersonCallInfoWindow(map: MapView) : InfoWindow(createPersonInfoLa
 // osmdroid's built-in USGS_SAT points at a National Map service that now 404s
 // (and USGS imagery is US-only at street zooms). Esri World Imagery is HTTPS
 // and covers Canada at every zoom; attribution required by Esri's terms.
-private val SatelliteTileSource = XYTileSource(
+// ArcGIS tile URLs are {z}/{y}/{x}, so this cannot use XYTileSource (which
+// appends {z}/{x}/{y} and does no placeholder substitution).
+private class EsriSatelliteTileSource : OnlineTileSourceBase(
     "EsriWorldImagery",
     1, 19, 256, ".jpg",
-    arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{x}/{y}"),
+    arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/"),
     "Tiles © Esri"
-)
+) {
+    override fun getTileURLString(tileIndex: Long): String {
+        val z = MapTileIndex.getZoom(tileIndex)
+        val x = MapTileIndex.getX(tileIndex)
+        val y = MapTileIndex.getY(tileIndex)
+        return "$baseUrl$z/$y/$x.jpg"
+    }
+}
+
+private val SatelliteTileSource = EsriSatelliteTileSource()
 
 @Composable
 private fun PeopleMap(
