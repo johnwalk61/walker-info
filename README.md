@@ -7,7 +7,7 @@ Kotlin/Jetpack Compose Android app that shows Home Assistant `person.*` users on
 ## Android support
 
 - Minimum Android version: Android 12 (API 31)
-- Release version: 2.36 (`com.walker.walkerinfo`)
+- Release version: 2.37 (`com.walker.walkerinfo`)
 
 ## Home Assistant data expected
 

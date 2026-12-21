@@ -31,6 +31,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -49,6 +50,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
@@ -147,6 +149,7 @@ fun App(
     var settingsOpen by remember { mutableStateOf(false) }
     var aboutOpen by remember { mutableStateOf(false) }
     var diagnosticsOpen by remember { mutableStateOf(false) }
+    var settingsPageOpen by remember { mutableStateOf(false) }
     var zoomRequest by remember { mutableStateOf(0) }
     var url by remember { mutableStateOf(repository.getUrl()) }
     var token by remember { mutableStateOf(repository.getToken()) }
@@ -156,6 +159,52 @@ fun App(
     var lastUpdateCheck by remember { mutableLongStateOf(0L) }
     val updateContext = LocalContext.current
     val updateScope = rememberCoroutineScope()
+
+    fun setArrivalAlertsEnabled(enabled: Boolean) {
+        if (!enabled) {
+            com.walker.walkerinfo.data.ArrivalAlerts.setEnabled(appContext, false)
+            arrivalAlerts = false
+        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            com.walker.walkerinfo.data.ArrivalAlerts.setEnabled(appContext, true)
+            arrivalAlerts = true
+            Toast.makeText(appContext, "Arrival alerts on — checked every 15 minutes.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun setWeatherAlertsEnabled(enabled: Boolean) {
+        if (!enabled) {
+            com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, false)
+            weatherAlerts = false
+        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            weatherNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, true)
+            weatherAlerts = true
+            Toast.makeText(appContext, "Weather alerts on — checked every 15 minutes.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun checkForUpdates() {
+        Toast.makeText(updateContext, "Checking GitHub for updates…", Toast.LENGTH_SHORT).show()
+        updateScope.launch {
+            when (val outcome = UpdateChecker.checkVerbose(updateContext, "walker-info")) {
+                is UpdateChecker.UpdateCheckOutcome.Found -> { appUpdate = outcome.update; updateDismissed = false }
+                is UpdateChecker.UpdateCheckOutcome.UpToDate ->
+                    Toast.makeText(updateContext, "You're up to date (v${UpdateChecker.installedVersion(updateContext)}; latest is v${outcome.latestTag})", Toast.LENGTH_LONG).show()
+                is UpdateChecker.UpdateCheckOutcome.Failed ->
+                    Toast.makeText(updateContext, outcome.message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun reconnectRepository() {
+        repository.disconnect()
+        repository.connect { status = it }
+    }
     // Re-check on every resume (throttled to hourly), not just at cold launch.
     DisposableEffect(Unit) {
         val activity = updateContext as? ComponentActivity
@@ -197,10 +246,6 @@ fun App(
                             IconButton(onClick = { menuOpen = true }) { Text("⋮", style = MaterialTheme.typography.headlineSmall) }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("Home Assistant settings") },
-                                    onClick = { menuOpen = false; settingsOpen = true }
-                                )
-                                DropdownMenuItem(
                                     text = { Text("Zoom to people") },
                                     onClick = {
                                         menuOpen = false
@@ -222,70 +267,8 @@ fun App(
                                     onClick = { menuOpen = false; onDarkThemeChange(!darkTheme) }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Reconnect") },
-                                    onClick = {
-                                        menuOpen = false
-                                        repository.disconnect()
-                                        repository.connect { status = it }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (arrivalAlerts) "Arrival alerts: On" else "Arrival alerts: Off") },
-                                    onClick = {
-                                        menuOpen = false
-                                        if (arrivalAlerts) {
-                                            com.walker.walkerinfo.data.ArrivalAlerts.setEnabled(appContext, false)
-                                            arrivalAlerts = false
-                                        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                                            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        } else {
-                                            com.walker.walkerinfo.data.ArrivalAlerts.setEnabled(appContext, true)
-                                            arrivalAlerts = true
-                                            Toast.makeText(appContext, "Arrival alerts on — checked every 15 minutes.", Toast.LENGTH_LONG).show()
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (weatherAlerts) "Weather alerts: On" else "Weather alerts: Off") },
-                                    onClick = {
-                                        menuOpen = false
-                                        if (weatherAlerts) {
-                                            com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, false)
-                                            weatherAlerts = false
-                                        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                                            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                                            weatherNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        } else {
-                                            com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, true)
-                                            weatherAlerts = true
-                                            Toast.makeText(appContext, "Weather alerts on — checked every 15 minutes.", Toast.LENGTH_LONG).show()
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Check for updates") },
-                                    onClick = {
-                                        menuOpen = false
-                                        Toast.makeText(updateContext, "Checking GitHub for updates…", Toast.LENGTH_SHORT).show()
-                                        updateScope.launch {
-                                            when (val outcome = UpdateChecker.checkVerbose(updateContext, "walker-info")) {
-                                                is UpdateChecker.UpdateCheckOutcome.Found -> { appUpdate = outcome.update; updateDismissed = false }
-                                                is UpdateChecker.UpdateCheckOutcome.UpToDate ->
-                                                    Toast.makeText(updateContext, "You're up to date (v${UpdateChecker.installedVersion(updateContext)}; latest is v${outcome.latestTag})", Toast.LENGTH_LONG).show()
-                                                is UpdateChecker.UpdateCheckOutcome.Failed ->
-                                                    Toast.makeText(updateContext, outcome.message, Toast.LENGTH_LONG).show()
-                                            }
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Diagnostics") },
-                                    onClick = { menuOpen = false; diagnosticsOpen = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("About Walker Info") },
-                                    onClick = { menuOpen = false; aboutOpen = true }
+                                    text = { Text("Settings") },
+                                    onClick = { menuOpen = false; settingsPageOpen = true }
                                 )
                             }
                         }
@@ -450,6 +433,23 @@ fun App(
         )
     }
 
+    if (settingsPageOpen) {
+        SettingsDialog(
+            darkTheme = darkTheme,
+            onDarkThemeChange = { onDarkThemeChange(it) },
+            arrivalAlertsOn = arrivalAlerts,
+            onArrivalAlertsChange = { setArrivalAlertsEnabled(it) },
+            weatherAlertsOn = weatherAlerts,
+            onWeatherAlertsChange = { setWeatherAlertsEnabled(it) },
+            onOpenConnection = { settingsPageOpen = false; settingsOpen = true },
+            onReconnect = { reconnectRepository() },
+            onCheckForUpdates = { checkForUpdates() },
+            onDiagnostics = { settingsPageOpen = false; diagnosticsOpen = true },
+            onAbout = { settingsPageOpen = false; aboutOpen = true },
+            onDismiss = { settingsPageOpen = false }
+        )
+    }
+
     if (diagnosticsOpen) {
         DiagnosticsDialog(repository, status, cacheUpdatedAt) { diagnosticsOpen = false }
     }
@@ -478,6 +478,84 @@ Map data © OpenStreetMap contributors."""
             },
             confirmButton = { TextButton(onClick = { aboutOpen = false }) { Text("Done") } }
         )
+    }
+}
+
+@Composable
+private fun SettingsDialog(
+    darkTheme: Boolean,
+    onDarkThemeChange: (Boolean) -> Unit,
+    arrivalAlertsOn: Boolean,
+    onArrivalAlertsChange: (Boolean) -> Unit,
+    weatherAlertsOn: Boolean,
+    onWeatherAlertsChange: (Boolean) -> Unit,
+    onOpenConnection: () -> Unit,
+    onReconnect: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDiagnostics: () -> Unit,
+    onAbout: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    Dialog(onDismissRequest = onDismiss) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("Settings", style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(10.dp))
+                Text("CONNECTION", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                SettingsRow("Home Assistant settings", "URL, token, Frigate URL") { onOpenConnection() }
+                SettingsRow("Reconnect", "Disconnect and reconnect to Home Assistant") { onReconnect() }
+                Spacer(Modifier.height(10.dp))
+                Text("NOTIFICATIONS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                SettingsSwitchRow("Arrival alerts", "Arrived/left home, checked every 15 minutes", arrivalAlertsOn, onArrivalAlertsChange)
+                SettingsSwitchRow("Weather alerts", "New Pirate Weather alerts, checked every 15 minutes", weatherAlertsOn, onWeatherAlertsChange)
+                Spacer(Modifier.height(10.dp))
+                Text("APPEARANCE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                SettingsSwitchRow("Dark theme", "Light or dark app theme", darkTheme, onDarkThemeChange)
+                Spacer(Modifier.height(10.dp))
+                Text("APP", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                SettingsRow("Check for updates", "Look for a new version on GitHub") { onCheckForUpdates() }
+                SettingsRow("Diagnostics", "Connection, sync and forecast health") { onDiagnostics() }
+                SettingsRow("About Walker Info", "Version and feature summary") { onAbout() }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Walker Info v${UpdateChecker.installedVersion(context)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Done") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -1333,10 +1411,10 @@ private fun HouseInfoScreen(
     modifier: Modifier = Modifier
 ) {
     val groups = listOf(
-        "Smoke & CO (X-Sense)", "Doors & locks", "Water & leaks",
-        "Climate", "Batteries", "Motion"
+        "Smoke & CO (X-Sense)", "Climate", "Doors & locks",
+        "Water & leaks", "Batteries", "Motion"
     )
-    var pendingClimate by remember { mutableStateOf<Pair<HouseStatusItem, Double>?>(null) }
+    var pendingClimate by remember { mutableStateOf<Pair<HouseStatusItem, ClimateTarget>?>(null) }
     LazyColumn(
         modifier = modifier.padding(horizontal = 12.dp),
         contentPadding = PaddingValues(vertical = 10.dp),
@@ -1385,14 +1463,24 @@ private fun HouseInfoScreen(
 
     val pending = pendingClimate
     if (pending != null) {
-        val (item, newTarget) = pending
+        val (item, adjustment) = pending
+        val detail = when (adjustment) {
+            is ClimateTarget.Single -> "target to ${formatNumber(adjustment.value)}${item.temperatureUnit}"
+            is ClimateTarget.Range ->
+                "range to ${formatNumber(adjustment.low)}${item.temperatureUnit} – ${formatNumber(adjustment.high)}${item.temperatureUnit}"
+        }
         AlertDialog(
             onDismissRequest = { pendingClimate = null },
             title = { Text("Set thermostat?") },
-            text = { Text("Set ${item.name} target to ${formatNumber(newTarget)}${item.temperatureUnit}?") },
+            text = { Text("Set ${item.name} $detail?") },
             confirmButton = {
                 TextButton(onClick = {
-                    repository.setClimateTemperature(item.entityId, newTarget)
+                    when (adjustment) {
+                        is ClimateTarget.Single ->
+                            repository.setClimateTemperature(item.entityId, adjustment.value)
+                        is ClimateTarget.Range ->
+                            repository.setClimateTemperatureRange(item.entityId, adjustment.high, adjustment.low)
+                    }
                     pendingClimate = null
                 }) { Text("Set") }
             },
@@ -1537,8 +1625,13 @@ private fun HouseSummaryCard(house: List<HouseStatusItem>) {
     }
 }
 
+private sealed interface ClimateTarget {
+    data class Single(val value: Double) : ClimateTarget
+    data class Range(val high: Double, val low: Double) : ClimateTarget
+}
+
 @Composable
-private fun HouseStatusRow(item: HouseStatusItem, onTargetAdjust: ((Double) -> Unit)? = null) {
+private fun HouseStatusRow(item: HouseStatusItem, onTargetAdjust: ((ClimateTarget) -> Unit)? = null) {
     val (label, severity) = houseStatusLabel(item)
     val dotColor = when (severity) {
         2 -> MaterialTheme.colorScheme.error
@@ -1561,15 +1654,36 @@ private fun HouseStatusRow(item: HouseStatusItem, onTargetAdjust: ((Double) -> U
                 Text(item.extraInfo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth())
             }
             val target = item.targetTemperature
-            if (item.group == "Climate" && target != null && onTargetAdjust != null) {
+            val targetHigh = item.targetTempHigh
+            val targetLow = item.targetTempLow
+            if (item.group == "Climate" && onTargetAdjust != null &&
+                (target != null || (targetHigh != null && targetLow != null))
+            ) {
                 val step = if (item.temperatureUnit.contains("F", ignoreCase = true)) 1.0 else 0.5
+                val stepLabel = if (step == 1.0) "1°" else "0.5°"
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onTargetAdjust(target - step) }) { Text("−") }
+                    OutlinedButton(onClick = {
+                        if (target != null) {
+                            onTargetAdjust(ClimateTarget.Single(target - step))
+                        } else {
+                            onTargetAdjust(ClimateTarget.Range(targetHigh!! - step, targetLow!! - step))
+                        }
+                    }) { Text("− $stepLabel") }
                     Text(
-                        "Target ${formatNumber(target)}${item.temperatureUnit}",
+                        if (target != null) {
+                            "Target ${formatNumber(target)}${item.temperatureUnit}"
+                        } else {
+                            "${formatNumber(targetLow!!)}${item.temperatureUnit} – ${formatNumber(targetHigh!!)}${item.temperatureUnit}"
+                        },
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    OutlinedButton(onClick = { onTargetAdjust(target + step) }) { Text("+") }
+                    OutlinedButton(onClick = {
+                        if (target != null) {
+                            onTargetAdjust(ClimateTarget.Single(target + step))
+                        } else {
+                            onTargetAdjust(ClimateTarget.Range(targetHigh!! + step, targetLow!! + step))
+                        }
+                    }) { Text("+ $stepLabel") }
                 }
             }
             if (!item.lastChanged.isNullOrBlank()) {

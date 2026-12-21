@@ -473,8 +473,8 @@ class HomeAssistantRepository(context: Context) {
 
     private fun publishHouse() {
         val groupOrder = listOf(
-            "Smoke & CO (X-Sense)", "Doors & locks", "Water & leaks",
-            "Climate", "Batteries", "Motion"
+            "Smoke & CO (X-Sense)", "Climate", "Doors & locks",
+            "Water & leaks", "Batteries", "Motion"
         )
         _house.value = states.values.mapNotNull { state ->
             val entityId = state.optString("entity_id")
@@ -495,6 +495,8 @@ class HomeAssistantRepository(context: Context) {
                 extraInfo = extraInfo,
                 currentTemperature = if (group == "Climate") attributes.opt("current_temperature")?.toString()?.toDoubleOrNull() else null,
                 targetTemperature = if (group == "Climate") attributes.opt("temperature")?.toString()?.toDoubleOrNull() else null,
+                targetTempHigh = if (group == "Climate") attributes.opt("target_temp_high")?.toString()?.toDoubleOrNull() else null,
+                targetTempLow = if (group == "Climate") attributes.opt("target_temp_low")?.toString()?.toDoubleOrNull() else null,
                 temperatureUnit = if (group == "Climate") attributes.optString("temperature_unit") else ""
             )
         }.sortedWith(
@@ -684,15 +686,28 @@ class HomeAssistantRepository(context: Context) {
     /** Set a climate entity's target temperature via the HA websocket.
      *  [temperature] is in the entity's currently displayed unit scale. */
     fun setClimateTemperature(entityId: String, temperature: Double) {
+        sendClimateService(JSONObject().apply {
+            put("entity_id", entityId)
+            put("temperature", temperature)
+        })
+    }
+
+    /** Heat-cool (auto) mode: set both range bounds, preserving the spread. */
+    fun setClimateTemperatureRange(entityId: String, high: Double, low: Double) {
+        sendClimateService(JSONObject().apply {
+            put("entity_id", entityId)
+            put("target_temp_high", high)
+            put("target_temp_low", low)
+        })
+    }
+
+    private fun sendClimateService(serviceData: JSONObject) {
         val payload = JSONObject().apply {
             synchronized(sendLock) { put("id", nextId++) }
             put("type", "call_service")
             put("domain", "climate")
             put("service", "set_temperature")
-            put("service_data", JSONObject().apply {
-                put("entity_id", entityId)
-                put("temperature", temperature)
-            })
+            put("service_data", serviceData)
         }
         synchronized(sendLock) { socket?.send(payload.toString()) }
     }

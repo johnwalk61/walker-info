@@ -31,6 +31,8 @@ data class HouseStatusItem(
     // Climate only: current/target temperature for the setpoint controls.
     val currentTemperature: Double? = null,
     val targetTemperature: Double? = null,
+    val targetTempHigh: Double? = null,
+    val targetTempLow: Double? = null,
     val temperatureUnit: String = ""
 )
 
