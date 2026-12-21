@@ -11,6 +11,7 @@ import com.walker.walkerinfo.model.PirateWeatherData
 import com.walker.walkerinfo.model.PirateWeatherSensor
 import com.walker.walkerinfo.model.WeatherField
 import com.walker.walkerinfo.model.WeatherForecastEntry
+import com.walker.walkerinfo.model.WastePickup
 import com.walker.walkerinfo.widget.WalkerWidgetProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -141,9 +142,22 @@ class HomeAssistantRepository(context: Context) {
     private var forecastRunId = 0
     // Last known availability of weather.pirateweather, to refetch forecasts when it recovers.
     private var weatherWasUnavailable = false
+    private val sendLock = Any()
+    @Volatile private var lastWsMessageAt = 0L
+    @Volatile private var forecastLastFetchAt = 0L
+    @Volatile private var forecastLastResult = "Not fetched yet"
+    private val _waste = MutableStateFlow<List<WastePickup>>(emptyList())
+    val waste: StateFlow<List<WastePickup>> = _waste
 
     fun getUrl(): String = prefs.getString("url", "") ?: ""
     fun getToken(): String = prefs.getString("token", "") ?: ""
+
+    // Diagnostics (menu → Diagnostics). Never exposes the token.
+    fun diagnosticsLastMessageAt(): Long = lastWsMessageAt
+    fun diagnosticsForecastAt(): Long = forecastLastFetchAt
+    fun diagnosticsForecastResult(): String = forecastLastResult
+    fun diagnosticsStateCount(): Int = synchronized(states) { states.size }
+    fun diagnosticsReconnectAttempt(): Int = reconnectAttempt
 
     fun saveCredentials(url: String, token: String) {
         prefs.edit().putString("url", url.trim().trimEnd('/')).putString("token", token.trim()).apply()
@@ -188,6 +202,7 @@ class HomeAssistantRepository(context: Context) {
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (!isCurrentConnection()) return
+                    lastWsMessageAt = System.currentTimeMillis()
                     val message = JSONObject(text)
                     when (message.optString("type")) {
                         "auth_required" -> webSocket.send(JSONObject().apply {
@@ -295,6 +310,7 @@ class HomeAssistantRepository(context: Context) {
             publishPeople()
             publishWeather()
             publishHouse()
+            publishWaste()
         }
     }
 
@@ -305,6 +321,7 @@ class HomeAssistantRepository(context: Context) {
             publishPeople()
             publishWeather()
             publishHouse()
+            publishWaste()
             publishCameras()
         }
     }
@@ -316,6 +333,7 @@ class HomeAssistantRepository(context: Context) {
             publishPeople()
             publishWeather()
             publishHouse()
+            publishWaste()
             publishCameras()
         }
     }
@@ -329,6 +347,7 @@ class HomeAssistantRepository(context: Context) {
             entityId.startsWith("sensor.") && entityId.endsWith("_last_changed") ||
             entityId.startsWith("sensor.") && (entityId.endsWith("_battery") || entityId.endsWith("_battery_level") || entityId.contains("_battery_")) ||
             entityId == "weather.pirateweather" ||
+            entityId.startsWith("sensor.waste_collection_schedule") ||
             entityId.startsWith("sensor.pirateweather_") ||
             houseGroup(entityId) != null
 
@@ -473,7 +492,10 @@ class HomeAssistantRepository(context: Context) {
                 unit = attributes.optString("unit_of_measurement"),
                 group = group,
                 lastChanged = state.optString("last_changed").takeIf { it.isNotBlank() && it != "unknown" },
-                extraInfo = extraInfo
+                extraInfo = extraInfo,
+                currentTemperature = if (group == "Climate") attributes.opt("current_temperature")?.toString()?.toDoubleOrNull() else null,
+                targetTemperature = if (group == "Climate") attributes.opt("temperature")?.toString()?.toDoubleOrNull() else null,
+                temperatureUnit = if (group == "Climate") attributes.optString("temperature_unit") else ""
             )
         }.sortedWith(
             compareBy<HouseStatusItem> { groupOrder.indexOf(it.group) }
@@ -490,6 +512,35 @@ class HomeAssistantRepository(context: Context) {
         attributes.optString("hvac_action").takeIf { it.isNotBlank() }?.let { parts.add(it.replace('_', ' ')) }
         attributes.opt("humidity")?.let { parts.add("Humidity $it%") }
         return parts.joinToString(" · ")
+    }
+
+    /** Next Garbage/Recycling pickups from the Waste Collection Schedule sensor
+     *  (attributes map ISO dates to labels, e.g. "2026-12-22" -> "Recycling pickup, GreenBin"). */
+    private fun publishWaste() {
+        val attributes = states["sensor.waste_collection_schedule_waste_schedule"]
+            ?.optJSONObject("attributes") ?: JSONObject()
+        val today = java.time.LocalDate.now()
+        val entries = mutableListOf<Pair<java.time.LocalDate, String>>()
+        val keys = attributes.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val date = runCatching { java.time.LocalDate.parse(key) }.getOrNull() ?: continue
+            if (date.isBefore(today)) continue
+            val label = attributes.optString(key)
+            if (label.isNotBlank()) entries += date to label
+        }
+        entries.sortBy { it.first }
+        fun next(kind: String): WastePickup? {
+            val found = entries.firstOrNull { it.second.contains(kind, ignoreCase = true) } ?: return null
+            return WastePickup(
+                label = found.second,
+                kind = kind,
+                dateIso = found.first.toString(),
+                daysUntil = java.time.temporal.ChronoUnit.DAYS.between(today, found.first).toInt()
+            )
+        }
+        _waste.value = listOfNotNull(next("Garbage"), next("Recycling")).sortedBy { it.dateIso }
+        saveCacheIfChanged()
     }
 
     private fun publishWeather() {
@@ -617,11 +668,33 @@ class HomeAssistantRepository(context: Context) {
                         }
                         forecastLoading = false
                         forecastInFlight = false
+                        forecastLastFetchAt = System.currentTimeMillis()
+                        forecastLastResult = if (errorText.isBlank()) {
+                            "OK — hourly ${hourlyForecast.size}, daily ${dailyForecast.size}"
+                        } else {
+                            errorText
+                        }
                         publishWeather()
                     }
                 }
             }
         }.start()
+    }
+
+    /** Set a climate entity's target temperature via the HA websocket.
+     *  [temperature] is in the entity's currently displayed unit scale. */
+    fun setClimateTemperature(entityId: String, temperature: Double) {
+        val payload = JSONObject().apply {
+            synchronized(sendLock) { put("id", nextId++) }
+            put("type", "call_service")
+            put("domain", "climate")
+            put("service", "set_temperature")
+            put("service_data", JSONObject().apply {
+                put("entity_id", entityId)
+                put("temperature", temperature)
+            })
+        }
+        synchronized(sendLock) { socket?.send(payload.toString()) }
     }
 
     private fun fetchForecast(baseUrl: String, token: String, type: String): Pair<List<WeatherForecastEntry>, String?> {
@@ -747,6 +820,21 @@ class HomeAssistantRepository(context: Context) {
                 dailyForecast = parseCachedForecast(weatherObject.optJSONArray("daily_forecast")),
                 updatedAt = weatherObject.optString("updated_at").takeIf { it.isNotBlank() }
             )
+            val wasteArray = snapshot.optJSONArray("waste")
+            if (wasteArray != null) {
+                val today = java.time.LocalDate.now()
+                _waste.value = (0 until wasteArray.length()).mapNotNull { index ->
+                    val item = wasteArray.optJSONObject(index) ?: return@mapNotNull null
+                    val dateIso = item.optString("date")
+                    val date = runCatching { java.time.LocalDate.parse(dateIso) }.getOrNull() ?: return@mapNotNull null
+                    WastePickup(
+                        label = item.optString("label"),
+                        kind = item.optString("kind"),
+                        dateIso = dateIso,
+                        daysUntil = java.time.temporal.ChronoUnit.DAYS.between(today, date).toInt()
+                    )
+                }.sortedBy { it.dateIso }
+            }
         }
     }
 
@@ -843,6 +931,15 @@ class HomeAssistantRepository(context: Context) {
                             put("group", item.group)
                             put("last_changed", item.lastChanged ?: "")
                             put("extra_info", item.extraInfo)
+                        })
+                    }
+                })
+                put("waste", JSONArray().apply {
+                    _waste.value.forEach { pickup ->
+                        put(JSONObject().apply {
+                            put("label", pickup.label)
+                            put("kind", pickup.kind)
+                            put("date", pickup.dateIso)
                         })
                     }
                 })

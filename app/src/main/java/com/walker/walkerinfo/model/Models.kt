@@ -27,5 +27,17 @@ data class HouseStatusItem(
     val unit: String = "",
     val group: String,
     val lastChanged: String? = null,
-    val extraInfo: String = ""
+    val extraInfo: String = "",
+    // Climate only: current/target temperature for the setpoint controls.
+    val currentTemperature: Double? = null,
+    val targetTemperature: Double? = null,
+    val temperatureUnit: String = ""
+)
+
+/** Next Garbage or Recycling pickup from HA's Waste Collection Schedule sensor. */
+data class WastePickup(
+    val label: String,
+    val kind: String,
+    val dateIso: String,
+    val daysUntil: Int
 )

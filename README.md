@@ -7,7 +7,7 @@ Kotlin/Jetpack Compose Android app that shows Home Assistant `person.*` users on
 ## Android support
 
 - Minimum Android version: Android 12 (API 31)
-- Release version: 2.34 (`com.walker.walkerinfo`)
+- Release version: 2.35 (`com.walker.walkerinfo`)
 
 ## Home Assistant data expected
 
@@ -18,7 +18,7 @@ For each HA `person.<slug>` (or friendly name), the app looks up:
 
 It first matches the person entity ID suffix, then tries a slug made from the person's friendly name. For example, `person.john` matches `input_text.john_location_history` and `sensor.john_last_changed`.
 
-Only `person.*` entities can appear as map markers. A marker is shown when that person's HA entity has latitude and longitude attributes. The map fits located people on first load; tapping a person card or marker focuses and highlights them. Marker colors and initials distinguish the people. Cards highlight stale helper timestamps after an hour and very stale ones after a day. The menu also includes a persistent light/dark theme toggle.
+Only `person.*` entities can appear as map markers. A marker is shown when that person's HA entity has latitude and longitude attributes. The map fits located people on first load; tapping a person card or marker focuses and highlights them. Marker colors and initials distinguish the people. Cards highlight stale helper timestamps after an hour and very stale ones after a day. The menu also includes a persistent light/dark theme toggle. A who's-home strip above the map summarizes each person (Home or current zone, with a status dot) and tapping a chip focuses that person.
 
 ## Home Assistant setup
 
@@ -26,11 +26,11 @@ Only `person.*` entities can appear as map markers. A marker is shown when that 
 2. Enter the HA base URL and a long-lived access token, then tap **Save and connect**.
 3. HTTPS is recommended. HTTP is allowed for trusted local networks, but sends the token unencrypted over that network.
 
-The app reconnects automatically after temporary connection loss, retrying with a delay that grows up to one minute. An invalid token requires updating the credentials in settings. The URL and token are stored with Android encrypted preferences. The last people/weather snapshot is cached locally (without credentials or location history beyond the current helper values) so the app and widget can show it while disconnected, with a "Showing cached data from …" banner. Walker Info does not create its own history database.
+The app reconnects automatically after temporary connection loss, retrying with a delay that grows up to one minute. An invalid token requires updating the credentials in settings. The URL and token are stored with Android encrypted preferences. The last people/weather snapshot is cached locally (without credentials or location history beyond the current helper values) so the app and widget can show it while disconnected, with a "Showing cached data from …" banner. Walker Info does not create its own history database. Menu → Diagnostics shows connection status, last websocket message age, tracked-state count, reconnect attempts, the last forecast fetch result, and cache age, with a Copy button (it never shows the token).
 
 ## Pirate Weather
 
-The Weather tab reads `weather.pirateweather` and all `sensor.pirateweather_*` entities exposed by HA. It shows current weather attributes, enabled Pirate Weather sensors, alerts, summaries, and hourly/daily forecasts requested from HA's `weather.get_forecasts` service. The sections are stacked vertically in one scroll, each with a full-width horizontal heading; the long sensor groups (Current measurements, Today, Next 24 hours) start collapsed — tap a heading to expand it. A search box filters sensors by name, entity ID, or value. An hourly temperature chart (with precipitation-chance bars) appears above "Next hours". Forecasts can be refreshed from the Weather tab or the app menu.
+The Weather tab reads `weather.pirateweather` and all `sensor.pirateweather_*` entities exposed by HA. It shows current weather attributes, enabled Pirate Weather sensors, alerts, summaries, and hourly/daily forecasts requested from HA's `weather.get_forecasts` service. The sections are stacked vertically in one scroll, each with a full-width horizontal heading; the long sensor groups (Current measurements, Today, Next 24 hours) start collapsed — tap a heading to expand it. A search box filters sensors by name, entity ID, or value. An hourly temperature chart (with precipitation-chance bars) appears above "Next hours". Forecasts can be refreshed from the Weather tab or the app menu. An optional menu toggle enables notifications when a new Pirate Weather alert appears (checked every 15 minutes in the background).
 
 ## Info tab (house status)
 
@@ -43,11 +43,13 @@ The Info tab groups live house sensors with a summary banner at the top (problem
 - **Batteries** — `*_battery` levels and `*_battery_low` sensors, flagging low ones.
 - **Motion** — motion binary sensors (occupancy and camera-only motion excluded).
 
+A waste-collection card shows the next Garbage and Recycling pickups from HA's Waste Collection Schedule sensor, and a house-secured checklist summarizes smoke/CO, doors & locks, water, and batteries. Climate rows include −/+ target-temperature buttons (with a confirmation dialog) that set the thermostat through HA.
+
 House items are included in the offline cache, so the Info tab also works from cached data.
 
 ## Home-screen widget
 
-Long-press the home screen → Widgets → Walker Info. The widget shows today's Pirate Weather condition/temperature/high/low and each person's cached location history with its age. It reads the same local cache as the app and updates whenever the app receives new data; it does not connect to Home Assistant on its own. Tap it to open the app.
+Long-press the home screen → Widgets → Walker Info. The widget shows today's Pirate Weather condition/temperature/high/low and each person's cached location history with its age. It reads the same local cache as the app and updates whenever the app receives new data; it does not connect to Home Assistant on its own. Tap it to open the app. It also shows the next waste pickup and a badge when house sensors need attention.
 
 ## Build and install
 

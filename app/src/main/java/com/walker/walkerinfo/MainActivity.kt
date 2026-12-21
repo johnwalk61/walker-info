@@ -31,12 +31,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,7 +50,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,6 +65,7 @@ import com.walker.walkerinfo.model.PirateWeatherData
 import com.walker.walkerinfo.model.PirateWeatherSensor
 import com.walker.walkerinfo.model.WeatherField
 import com.walker.walkerinfo.model.WeatherForecastEntry
+import com.walker.walkerinfo.model.WastePickup
 import com.walker.walkerinfo.ui.theme.WalkerInfoTheme
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -113,6 +119,7 @@ fun App(
     val weather by repository.weather.collectAsState()
     val house by repository.house.collectAsState()
     val cameras by repository.cameras.collectAsState()
+    val waste by repository.waste.collectAsState()
     val cacheUpdatedAt by repository.cacheUpdatedAt.collectAsState()
     val appContext = LocalContext.current
     var arrivalAlerts by remember { mutableStateOf(com.walker.walkerinfo.data.ArrivalAlerts.isEnabled(appContext)) }
@@ -124,12 +131,22 @@ fun App(
             Toast.makeText(appContext, "Notifications not granted — arrival alerts stay off.", Toast.LENGTH_LONG).show()
         }
     }
+    var weatherAlerts by remember { mutableStateOf(com.walker.walkerinfo.data.WeatherAlerts.isEnabled(appContext)) }
+    val weatherNotifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, true)
+            weatherAlerts = true
+        } else {
+            Toast.makeText(appContext, "Notifications not granted — weather alerts stay off.", Toast.LENGTH_LONG).show()
+        }
+    }
     var selectedTab by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("Not connected") }
     var selectedPersonId by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var aboutOpen by remember { mutableStateOf(false) }
+    var diagnosticsOpen by remember { mutableStateOf(false) }
     var zoomRequest by remember { mutableStateOf(0) }
     var url by remember { mutableStateOf(repository.getUrl()) }
     var token by remember { mutableStateOf(repository.getToken()) }
@@ -230,6 +247,23 @@ fun App(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text(if (weatherAlerts) "Weather alerts: On" else "Weather alerts: Off") },
+                                    onClick = {
+                                        menuOpen = false
+                                        if (weatherAlerts) {
+                                            com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, false)
+                                            weatherAlerts = false
+                                        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                                            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                            weatherNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, true)
+                                            weatherAlerts = true
+                                            Toast.makeText(appContext, "Weather alerts on — checked every 15 minutes.", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Check for updates") },
                                     onClick = {
                                         menuOpen = false
@@ -244,6 +278,10 @@ fun App(
                                             }
                                         }
                                     }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Diagnostics") },
+                                    onClick = { menuOpen = false; diagnosticsOpen = true }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("About Walker Info") },
@@ -277,19 +315,54 @@ fun App(
                 )
             }
             if (selectedTab == 0) {
+                if (people.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        people.forEach { person ->
+                            val isHome = person.state == "home"
+                            Surface(
+                                color = if (isHome) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.clickable { selectedPersonId = person.entityId }
+                            ) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        color = if (isHome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(10.dp)
+                                    ) {}
+                                    Spacer(Modifier.width(7.dp))
+                                    Column {
+                                        Text(person.friendlyName, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                        Text(
+                                            if (isHome) "Home" else person.state.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 PeopleMap(
                     people = people,
                     zoomRequest = zoomRequest,
                     selectedPersonId = selectedPersonId,
                     onPersonSelected = { selectedPersonId = it },
-                    modifier = Modifier.weight(0.36f).fillMaxWidth().padding(horizontal = 10.dp)
+                    modifier = Modifier.weight(0.33f).fillMaxWidth().padding(horizontal = 10.dp)
                 )
                 PeopleHistory(
                     people = people,
                     selectedPersonId = selectedPersonId,
                     onPersonSelected = { selectedPersonId = it },
                     repository = repository,
-                    modifier = Modifier.weight(0.64f).fillMaxWidth()
+                    modifier = Modifier.weight(0.67f).fillMaxWidth()
                 )
             } else if (selectedTab == 1) {
                 PirateWeatherScreen(
@@ -301,6 +374,7 @@ fun App(
             } else {
                 HouseInfoScreen(
                     house = house,
+                    waste = waste,
                     cameras = cameras,
                     repository = repository,
                     modifier = Modifier.weight(1f).fillMaxWidth()
@@ -364,6 +438,10 @@ fun App(
         )
     }
 
+    if (diagnosticsOpen) {
+        DiagnosticsDialog(repository, status, cacheUpdatedAt) { diagnosticsOpen = false }
+    }
+
     if (aboutOpen) {
         AlertDialog(
             onDismissRequest = { aboutOpen = false },
@@ -389,6 +467,50 @@ Map data © OpenStreetMap contributors."""
             confirmButton = { TextButton(onClick = { aboutOpen = false }) { Text("Done") } }
         )
     }
+}
+
+@Composable
+private fun DiagnosticsDialog(
+    repository: HomeAssistantRepository,
+    status: String,
+    cacheUpdatedAt: Long?,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    fun age(timestamp: Long): String {
+        if (timestamp <= 0L) return "never"
+        val seconds = ((System.currentTimeMillis() - timestamp) / 1000).coerceAtLeast(0)
+        return when {
+            seconds < 60 -> "${seconds}s ago"
+            seconds < 3600 -> "${seconds / 60}m ago"
+            seconds < 86400 -> "${seconds / 3600}h ago"
+            else -> "${seconds / 86400}d ago"
+        }
+    }
+    val host = repository.getUrl().substringAfter("://").substringBefore("/").ifBlank { "(not set)" }
+    val text = listOf(
+        "Walker Info v${UpdateChecker.installedVersion(context)}",
+        "Home Assistant: $host",
+        "Status: $status",
+        "HA websocket last message: ${age(repository.diagnosticsLastMessageAt())}",
+        "States tracked: ${repository.diagnosticsStateCount()}",
+        "Reconnect attempt: ${repository.diagnosticsReconnectAttempt()}",
+        "Last forecast fetch: ${age(repository.diagnosticsForecastAt())} — ${repository.diagnosticsForecastResult()}",
+        "Cached snapshot: ${cacheUpdatedAt?.let { formatCacheTime(it) } ?: "none"}"
+    ).joinToString("\n")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Diagnostics") },
+        text = { Text(text, style = MaterialTheme.typography.bodySmall) },
+        dismissButton = {
+            TextButton(onClick = {
+                clipboard.setText(AnnotatedString(text))
+                Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+            }) { Text("Copy") }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
 }
 
 @Composable
@@ -1193,6 +1315,7 @@ private fun FrigateStrip(cameras: List<String>, repository: HomeAssistantReposit
 @Composable
 private fun HouseInfoScreen(
     house: List<HouseStatusItem>,
+    waste: List<WastePickup>,
     cameras: List<String>,
     repository: HomeAssistantRepository,
     modifier: Modifier = Modifier
@@ -1201,6 +1324,7 @@ private fun HouseInfoScreen(
         "Smoke & CO (X-Sense)", "Doors & locks", "Water & leaks",
         "Climate", "Batteries", "Motion"
     )
+    var pendingClimate by remember { mutableStateOf<Pair<HouseStatusItem, Double>?>(null) }
     LazyColumn(
         modifier = modifier.padding(horizontal = 12.dp),
         contentPadding = PaddingValues(vertical = 10.dp),
@@ -1218,6 +1342,8 @@ private fun HouseInfoScreen(
             }
         }
         item { HouseSummaryCard(house) }
+        item { HouseChecklistCard(house) }
+        item { WasteCard(waste) }
         item { FrigateStrip(cameras, repository) }
         groups.forEach { group ->
             val items = house.filter { it.group == group }
@@ -1225,7 +1351,9 @@ private fun HouseInfoScreen(
                 item {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         WeatherSectionTitle(group)
-                        items.forEach { item -> HouseStatusRow(item) }
+                        items.forEach { item ->
+                            HouseStatusRow(item, onTargetAdjust = { newTarget -> pendingClimate = item to newTarget })
+                        }
                     }
                 }
             }
@@ -1239,6 +1367,105 @@ private fun HouseInfoScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+    }
+
+    val pending = pendingClimate
+    if (pending != null) {
+        val (item, newTarget) = pending
+        AlertDialog(
+            onDismissRequest = { pendingClimate = null },
+            title = { Text("Set thermostat?") },
+            text = { Text("Set ${item.name} target to ${formatNumber(newTarget)}${item.temperatureUnit}?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    repository.setClimateTemperature(item.entityId, newTarget)
+                    pendingClimate = null
+                }) { Text("Set") }
+            },
+            dismissButton = { TextButton(onClick = { pendingClimate = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun HouseChecklistCard(house: List<HouseStatusItem>) {
+    if (house.isEmpty()) return
+    fun firstBad(group: String, predicate: (HouseStatusItem, Pair<String, Int>) -> Boolean): HouseStatusItem? =
+        house.filter { it.group == group }.firstOrNull { predicate(it, houseStatusLabel(it)) }
+    val smokeBad = firstBad("Smoke & CO (X-Sense)") { item, severity ->
+        (item.entityId.contains("alarm_status") && item.state == "on") ||
+            (item.entityId.contains("life_end") && item.state == "on") ||
+            severity.second == 1 || severity.second == 2
+    }
+    val doorsBad = firstBad("Doors & locks") { _, severity -> severity.second == 1 || severity.second == 2 }
+    val waterBad = firstBad("Water & leaks") { item, _ -> item.state == "on" }
+    val battBad = firstBad("Batteries") { _, severity -> severity.second == 1 || severity.second == 2 }
+    val rows = listOf(
+        Triple("Smoke & CO", smokeBad, "No alarms detected"),
+        Triple("Doors & locks", doorsBad, "Closed & locked"),
+        Triple("Water & leaks", waterBad, "Dry"),
+        Triple("Batteries", battBad, "All OK")
+    )
+    val toCheck = rows.count { it.second != null }
+    val anyDanger = rows.any { row ->
+        val bad = row.second
+        bad != null && (houseStatusLabel(bad).second == 2 || (bad.group == "Water & leaks" && bad.state == "on"))
+    }
+    val container = when {
+        toCheck == 0 -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        anyDanger -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+        else -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+    }
+    val content = when {
+        toCheck == 0 -> MaterialTheme.colorScheme.onPrimaryContainer
+        anyDanger -> MaterialTheme.colorScheme.onErrorContainer
+        else -> MaterialTheme.colorScheme.onTertiaryContainer
+    }
+    Card(Modifier.fillMaxWidth(), colors = container) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                if (toCheck == 0) "✓ House secured" else "House checklist — $toCheck to check",
+                style = MaterialTheme.typography.titleMedium,
+                color = content
+            )
+            rows.forEach { (label, bad, okDetail) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (bad == null) "✓" else "⚠", style = MaterialTheme.typography.titleSmall, color = content)
+                    Spacer(Modifier.width(9.dp))
+                    Column {
+                        Text(label, style = MaterialTheme.typography.titleSmall, color = content)
+                        Text(
+                            bad?.let { "${it.name}: ${houseStatusLabel(it).first}" } ?: okDetail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = content
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WasteCard(waste: List<WastePickup>) {
+    if (waste.isEmpty()) return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("🗑 Waste collection", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            waste.forEach { pickup ->
+                val rel = when (pickup.daysUntil) {
+                    0 -> "today"
+                    1 -> "tomorrow"
+                    else -> "in ${pickup.daysUntil}d"
+                }
+                val dateLabel = runCatching {
+                    LocalDate.parse(pickup.dateIso)
+                        .format(java.time.format.DateTimeFormatter.ofPattern("EEE MMM d", Locale.ROOT))
+                }.getOrDefault(pickup.dateIso)
+                val icon = if (pickup.kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
+                Text("$icon ${pickup.kind}: $dateLabel · $rel", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
             }
         }
     }
@@ -1299,7 +1526,7 @@ private fun HouseSummaryCard(house: List<HouseStatusItem>) {
 }
 
 @Composable
-private fun HouseStatusRow(item: HouseStatusItem) {
+private fun HouseStatusRow(item: HouseStatusItem, onTargetAdjust: ((Double) -> Unit)? = null) {
     val (label, severity) = houseStatusLabel(item)
     val dotColor = when (severity) {
         2 -> MaterialTheme.colorScheme.error
@@ -1320,6 +1547,18 @@ private fun HouseStatusRow(item: HouseStatusItem) {
             Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth())
             if (item.extraInfo.isNotBlank()) {
                 Text(item.extraInfo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth())
+            }
+            val target = item.targetTemperature
+            if (item.group == "Climate" && target != null && onTargetAdjust != null) {
+                val step = if (item.temperatureUnit.contains("F", ignoreCase = true)) 1.0 else 0.5
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onTargetAdjust(target - step) }) { Text("−") }
+                    Text(
+                        "Target ${formatNumber(target)}${item.temperatureUnit}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedButton(onClick = { onTargetAdjust(target + step) }) { Text("+") }
+                }
             }
             if (!item.lastChanged.isNullOrBlank()) {
                 Text(

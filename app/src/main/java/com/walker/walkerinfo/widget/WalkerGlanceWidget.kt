@@ -28,7 +28,9 @@ import com.walker.walkerinfo.data.HomeAssistantRepository
 import org.json.JSONObject
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
@@ -37,6 +39,8 @@ class WalkerGlanceWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = loadSnapshot(context)
         val weatherText = weatherLine(snapshot)
+        val wasteText = wasteLine(snapshot)
+        val houseBadgeText = houseBadge(snapshot)
         val peopleList = parsePeople(snapshot)
 
         provideContent {
@@ -68,6 +72,29 @@ class WalkerGlanceWidget : GlanceAppWidget() {
                     )
 
                     Spacer(modifier = GlanceModifier.height(6.dp))
+
+                    if (wasteText.isNotBlank()) {
+                        Text(
+                            text = wasteText,
+                            style = TextStyle(
+                                color = GlanceTheme.colors.primary,
+                                fontSize = 13.sp,
+                            ),
+                        )
+                        Spacer(modifier = GlanceModifier.height(4.dp))
+                    }
+
+                    if (houseBadgeText.isNotBlank()) {
+                        Text(
+                            text = houseBadgeText,
+                            style = TextStyle(
+                                color = GlanceTheme.colors.error,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                        Spacer(modifier = GlanceModifier.height(4.dp))
+                    }
 
                     if (peopleList.isEmpty()) {
                         Text(
@@ -148,6 +175,57 @@ class WalkerGlanceWidget : GlanceAppWidget() {
                 if (high.isNotBlank()) add("H $high")
                 if (low.isNotBlank()) add("L $low")
             }.joinToString(" · ")
+        }
+
+        private fun wasteLine(snapshot: JSONObject?): String {
+            val waste = snapshot?.optJSONArray("waste") ?: return ""
+            val today = LocalDate.now()
+            var best: Pair<String, Long>? = null
+            for (i in 0 until waste.length()) {
+                val item = waste.optJSONObject(i) ?: continue
+                val date = runCatching { LocalDate.parse(item.optString("date")) }.getOrNull() ?: continue
+                val days = ChronoUnit.DAYS.between(today, date)
+                if (days < 0) continue
+                val kind = item.optString("kind").ifBlank { "Pickup" }
+                if (best == null || days < best!!.second) best = kind to days
+            }
+            val (kind, days) = best ?: return ""
+            val icon = if (kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
+            val rel = when (days) {
+                0L -> "today"
+                1L -> "tomorrow"
+                else -> "in ${days}d"
+            }
+            return "$icon $kind $rel"
+        }
+
+        /** Attention-needed count mirroring the Info tab summary's danger rules. */
+        private fun houseBadge(snapshot: JSONObject?): String {
+            val house = snapshot?.optJSONArray("house") ?: return ""
+            var count = 0
+            var firstName = ""
+            for (i in 0 until house.length()) {
+                val item = house.optJSONObject(i) ?: continue
+                val entityId = item.optString("entity_id")
+                val group = item.optString("group")
+                val state = item.optString("state")
+                val danger = when {
+                    group == "Smoke & CO (X-Sense)" &&
+                        (entityId.contains("alarm_status") || entityId.contains("life_end")) && state == "on" -> true
+                    group == "Water & leaks" && state == "on" -> true
+                    group == "Batteries" && entityId.endsWith("battery_low") && state == "on" -> true
+                    group == "Batteries" && (state.toDoubleOrNull()?.let { it < 20 } == true) -> true
+                    group == "Doors & locks" && entityId.startsWith("lock.") && state == "jammed" -> true
+                    else -> false
+                }
+                if (danger) {
+                    count++
+                    if (firstName.isBlank()) firstName = item.optString("name").ifBlank { entityId }
+                }
+            }
+            if (count == 0) return ""
+            val noun = if (count == 1) "house issue" else "house issues"
+            return "⚠ $count $noun: $firstName"
         }
 
         private fun parsePeople(snapshot: JSONObject?): List<String> {
