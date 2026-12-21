@@ -235,9 +235,13 @@ fun App(
                                         menuOpen = false
                                         Toast.makeText(updateContext, "Checking GitHub for updates…", Toast.LENGTH_SHORT).show()
                                         updateScope.launch {
-                                            val found = UpdateChecker.check(updateContext, "walker-info")
-                                            if (found != null) { appUpdate = found; updateDismissed = false }
-                                            else Toast.makeText(updateContext, "You're up to date (v${UpdateChecker.installedVersion(updateContext)})", Toast.LENGTH_LONG).show()
+                                            when (val outcome = UpdateChecker.checkVerbose(updateContext, "walker-info")) {
+                                                is UpdateChecker.UpdateCheckOutcome.Found -> { appUpdate = outcome.update; updateDismissed = false }
+                                                is UpdateChecker.UpdateCheckOutcome.UpToDate ->
+                                                    Toast.makeText(updateContext, "You're up to date (v${UpdateChecker.installedVersion(updateContext)}; latest is v${outcome.latestTag})", Toast.LENGTH_LONG).show()
+                                                is UpdateChecker.UpdateCheckOutcome.Failed ->
+                                                    Toast.makeText(updateContext, outcome.message, Toast.LENGTH_LONG).show()
+                                            }
                                         }
                                     }
                                 )
@@ -373,7 +377,7 @@ fun App(
             title = { Text("Walker Info") },
             text = {
                 Text(
-                    """Version 2.31
+                    """Version ${UpdateChecker.installedVersion(appContext)}
 
 Shows Home Assistant people, their location-history helpers, and when each helper last changed — with Call/Text buttons per person (in the list and on the map), phone battery, place names, distance from home, today's home/away timeline, and drive times. Optional arrival alerts every 15 minutes. Includes current conditions, Pirate Weather sensors, alerts, rain-starting-soon, Frigate camera snapshots, and horizontally scrolling hourly and daily forecasts (temperature, conditions, precipitation, high/low, and wind).
 
