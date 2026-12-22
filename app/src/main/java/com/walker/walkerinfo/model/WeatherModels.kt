@@ -24,6 +24,8 @@ data class PirateWeatherData(
     val hourlyForecast: List<WeatherForecastEntry> = emptyList(),
     val dailyForecast: List<WeatherForecastEntry> = emptyList(),
     val updatedAt: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val forecastLoading: Boolean = false,
     val forecastError: String? = null
 )

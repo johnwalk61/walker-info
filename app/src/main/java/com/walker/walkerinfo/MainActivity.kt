@@ -1129,6 +1129,11 @@ private fun PirateWeatherScreen(
             }
             if (weather.dailyForecast.isNotEmpty()) {
                 item { DailyForecastStrip(weather.dailyForecast, temperatureUnit, windUnit) }
+            weather.latitude?.let { lat ->
+                weather.longitude?.let { lon ->
+                    item { RadarCard(latitude = lat, longitude = lon) }
+                }
+            }
             }
         }
         if (searching) {

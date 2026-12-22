@@ -626,6 +626,11 @@ class HomeAssistantRepository(context: Context) {
             .orEmpty()
 
         val available = weatherState != null && weatherState.optString("state") !in setOf("unknown", "unavailable")
+        val homeAttrs = states["zone.home"]?.optJSONObject("attributes")
+        val radarLatitude = homeAttrs?.opt("latitude")?.toString()?.toDoubleOrNull()
+            ?: attributes.opt("latitude")?.toString()?.toDoubleOrNull()
+        val radarLongitude = homeAttrs?.opt("longitude")?.toString()?.toDoubleOrNull()
+            ?: attributes.opt("longitude")?.toString()?.toDoubleOrNull()
         _weather.value = PirateWeatherData(
             available = available,
             condition = weatherState?.optString("state").orEmpty(),
@@ -635,6 +640,8 @@ class HomeAssistantRepository(context: Context) {
             hourlyForecast = hourlyForecast,
             dailyForecast = dailyForecast,
             updatedAt = weatherState?.optString("last_updated"),
+            latitude = radarLatitude,
+            longitude = radarLongitude,
             forecastLoading = forecastLoading,
             forecastError = forecastError
         )
@@ -868,7 +875,9 @@ class HomeAssistantRepository(context: Context) {
                 alerts = weatherObject.optJSONArray("alerts").toStringList(),
                 hourlyForecast = parseCachedForecast(weatherObject.optJSONArray("hourly_forecast")),
                 dailyForecast = parseCachedForecast(weatherObject.optJSONArray("daily_forecast")),
-                updatedAt = weatherObject.optString("updated_at").takeIf { it.isNotBlank() }
+                updatedAt = weatherObject.optString("updated_at").takeIf { it.isNotBlank() },
+                latitude = if (weatherObject.has("latitude") && !weatherObject.isNull("latitude")) weatherObject.optDouble("latitude") else null,
+                longitude = if (weatherObject.has("longitude") && !weatherObject.isNull("longitude")) weatherObject.optDouble("longitude") else null
             )
             val wasteArray = snapshot.optJSONArray("waste")
             if (wasteArray != null) {
@@ -970,6 +979,8 @@ class HomeAssistantRepository(context: Context) {
                     put("hourly_forecast", weather.hourlyForecast.forecastToJsonArray())
                     put("daily_forecast", weather.dailyForecast.forecastToJsonArray())
                     put("updated_at", weather.updatedAt ?: "")
+                    put("latitude", weather.latitude ?: JSONObject.NULL)
+                    put("longitude", weather.longitude ?: JSONObject.NULL)
                 })
                 put("house", JSONArray().apply {
                     house.forEach { item ->
