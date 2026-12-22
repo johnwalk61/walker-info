@@ -460,7 +460,8 @@ class HomeAssistantRepository(context: Context) {
                 (entityId.startsWith("binary_sensor.") &&
                     (entityId.contains("door") || entityId.contains("opening")) &&
                     !entityId.contains("battery")) -> "Doors & locks"
-            entityId.startsWith("climate.") -> "Climate"
+            entityId.startsWith("climate.") ||
+                entityId.contains("heating_today") || entityId.contains("cooling_today") -> "Climate"
             entityId.endsWith("battery") || entityId.endsWith("battery_low") -> "Batteries"
             entityId.startsWith("binary_sensor.") &&
                 entityId.contains("motion") &&

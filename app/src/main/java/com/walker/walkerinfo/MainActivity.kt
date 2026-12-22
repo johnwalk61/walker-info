@@ -1885,7 +1885,11 @@ private fun houseStatusLabel(item: HouseStatusItem): Pair<String, Int> {
         }
         "Water & leaks" ->
             if (state == "on") "Water detected!" to 2 else "Dry" to 0
-        "Climate" -> state.replace('_', ' ').replaceFirstChar { it.uppercase() } to 0
+        "Climate" -> when {
+            item.entityId.contains("heating_today") || item.entityId.contains("cooling_today") ->
+                formatDurationHours(state) to 0
+            else -> state.replace('_', ' ').replaceFirstChar { it.uppercase() } to 0
+        }
         "Batteries" -> when {
             item.entityId.endsWith("battery_low") ->
                 if (state == "on") "Low battery" to 2 else "OK" to 0
@@ -1893,6 +1897,19 @@ private fun houseStatusLabel(item: HouseStatusItem): Pair<String, Int> {
         }
         "Motion" -> if (state == "on") "Motion detected" to 3 else "No motion" to 3
         else -> state to 3
+    }
+}
+
+/** Ecobee Heating/Cooling Today sensors report fractional hours; render as e.g. "1h 45m today". */
+private fun formatDurationHours(state: String): String {
+    val hours = state.toDoubleOrNull() ?: return state
+    val totalMinutes = kotlin.math.round(hours * 60).toInt()
+    val h = totalMinutes / 60
+    val m = totalMinutes % 60
+    return when {
+        h > 0 && m > 0 -> "${h}h ${m}m today"
+        h > 0 -> "${h}h today"
+        else -> "${m}m today"
     }
 }
 

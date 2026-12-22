@@ -19,8 +19,8 @@ android {
         applicationId = "com.walker.walkerinfo"
         minSdk = 31
         targetSdk = 37
-        versionCode = 56
-        versionName = "2.45"
+        versionCode = 57
+        versionName = "2.46"
     }
 
     signingConfigs {
