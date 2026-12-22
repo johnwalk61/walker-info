@@ -7,7 +7,7 @@ Kotlin/Jetpack Compose Android app that shows Home Assistant `person.*` users on
 ## Android support
 
 - Minimum Android version: Android 12 (API 31)
-- Release version: 2.46 (`com.walker.walkerinfo`)
+- Release version: 2.47 (`com.walker.walkerinfo`)
 
 ## Home Assistant data expected
 
@@ -37,7 +37,7 @@ The Weather tab reads `weather.pirateweather` and all `sensor.pirateweather_*` e
 The Info tab groups live house sensors with a summary banner at the top (problems first, then warnings, otherwise "No problems detected"):
 
 - **Smoke & CO (X-Sense)** — alarm status, connection, mute and end-of-life sensors, plus smoke-alarm battery, signal strength and self-test results (`*smoke*` entities).
-- **Doors & locks** — front/back door contact sensors, the opening sensor, door open/closed sensor, lock status and the front-door lock, each with its last-changed time.
+- **Doors & locks** — front/back door contact sensors, the opening sensor, door open/closed sensor, lock status and the front-door lock, each with its last-changed time. Lock states are informational only (the lock sensor reports unreliably); open-door contacts still warn.
 - **Water & leaks** — leak/moisture binary sensors (e.g. laundry).
 - **Climate** — thermostat entities (e.g. Ecobee) with current/target temperature and HVAC action, plus Heating/Cooling Today runtime durations (`sensor.heating_today` / `sensor.cooling_today`, shown as e.g. "1h 45m today").
 - **Batteries** — `*_battery` levels and `*_battery_low` sensors, flagging low ones.

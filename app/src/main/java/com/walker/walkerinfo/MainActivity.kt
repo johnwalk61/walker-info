@@ -1868,14 +1868,16 @@ private fun houseStatusLabel(item: HouseStatusItem): Pair<String, Int> {
             else -> (state + if (item.unit.isBlank()) "" else " ${item.unit}") to 0
         }
         "Doors & locks" -> when {
+            // Lock reporting is unreliable, so lock states are informational only
+            // (severity 3), never warnings. Jammed remains a danger.
             item.entityId.startsWith("lock.") -> when (state.lowercase(Locale.ROOT)) {
                 "locked" -> "Locked" to 0
-                "unlocked" -> "Unlocked" to 1
+                "unlocked" -> "Unlocked" to 3
                 "jammed" -> "Jammed!" to 2
                 else -> state.replaceFirstChar { it.uppercase() } to 3
             }
             item.entityId.contains("door_lock_status") ->
-                if (state == "on") "Locked" to 0 else "Unlocked" to 1
+                if (state == "on") "Locked" to 0 else "Unlocked" to 3
             item.entityId.startsWith("binary_sensor.") ->
                 if (state == "on") "Open" to 1 else "Closed" to 0
             else -> {
