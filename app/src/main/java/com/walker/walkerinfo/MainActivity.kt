@@ -67,6 +67,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -963,6 +967,16 @@ private fun PirateWeatherScreen(
     modifier: Modifier = Modifier
 ) {
     var query by remember { mutableStateOf("") }
+    // Accumulated scroll distance drives the hero temperature shrink (Overcast-style).
+    var totalScrollPx by remember { mutableFloatStateOf(0f) }
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                totalScrollPx = (totalScrollPx - consumed.y).coerceAtLeast(0f)
+                return super.onPostScroll(consumed, available, source)
+            }
+        }
+    }
     // Long sensor groups start collapsed; summaries and forecasts start open.
     var expandedSections by remember {
         mutableStateOf(setOf("Forecast summaries"))
@@ -999,7 +1013,7 @@ private fun PirateWeatherScreen(
         modifier = Modifier.fillMaxSize()
     ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).nestedScroll(nestedScrollConnection),
         contentPadding = PaddingValues(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1083,11 +1097,15 @@ private fun PirateWeatherScreen(
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Now", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         val temperature = weather.currentFields.firstOrNull { it.label.equals("Temperature", true) }
+                        val shrinkDistancePx = with(LocalDensity.current) { 140.dp.toPx() }
+                        val collapseProgress = (totalScrollPx / shrinkDistancePx).coerceIn(0f, 1f)
+                        val heroTempSize = 84f + (40f - 84f) * collapseProgress
+                        val heroEmojiSize = 36f + (20f - 36f) * collapseProgress
                         Column(
-                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            Modifier.fillMaxWidth().padding(vertical = (8f - 6f * collapseProgress).dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(weatherEmoji(weather.condition), style = MaterialTheme.typography.displayMedium)
+                            Text(weatherEmoji(weather.condition), fontSize = heroEmojiSize.sp)
                             if (temperature != null) {
                                 val roundedTemp = temperature.value.toDoubleOrNull()
                                     ?.let { kotlin.math.round(it).toInt().toString() } ?: temperature.value
@@ -1095,17 +1113,17 @@ private fun PirateWeatherScreen(
                                     Text(
                                         roundedTemp,
                                         fontFamily = TallTempFontFamily,
-                                        fontSize = 84.sp,
-                                        lineHeight = 74.sp,
-                                        letterSpacing = (-2).sp
+                                        fontSize = heroTempSize.sp,
+                                        lineHeight = (heroTempSize * 0.88f).sp,
+                                        letterSpacing = ((-2f + 1.5f * collapseProgress).sp)
                                     )
                                     if (temperature.unit.isNotBlank()) {
                                         Text(
                                             temperature.unit,
                                             fontFamily = TallTempFontFamily,
-                                            fontSize = 28.sp,
-                                            lineHeight = 28.sp,
-                                            modifier = Modifier.padding(top = 10.dp)
+                                            fontSize = (28f + (18f - 28f) * collapseProgress).sp,
+                                            lineHeight = (28f + (18f - 28f) * collapseProgress).sp,
+                                            modifier = Modifier.padding(top = (10f - 4f * collapseProgress).dp)
                                         )
                                     }
                                 }
