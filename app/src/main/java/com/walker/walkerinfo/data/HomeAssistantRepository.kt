@@ -12,6 +12,7 @@ import com.walker.walkerinfo.model.PirateWeatherSensor
 import com.walker.walkerinfo.model.WeatherField
 import com.walker.walkerinfo.model.WeatherForecastEntry
 import com.walker.walkerinfo.model.WastePickup
+import com.walker.walkerinfo.model.ClimateRuntimeDay
 import com.walker.walkerinfo.widget.WalkerWidgetProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -148,6 +149,8 @@ class HomeAssistantRepository(context: Context) {
     @Volatile private var forecastLastResult = "Not fetched yet"
     private val _waste = MutableStateFlow<List<WastePickup>>(emptyList())
     val waste: StateFlow<List<WastePickup>> = _waste
+    private val _climateWeek = MutableStateFlow<List<ClimateRuntimeDay>>(emptyList())
+    val climateWeek: StateFlow<List<ClimateRuntimeDay>> = _climateWeek
 
     fun getUrl(): String = prefs.getString("url", "") ?: ""
     fun getToken(): String = prefs.getString("token", "") ?: ""
@@ -504,6 +507,33 @@ class HomeAssistantRepository(context: Context) {
             compareBy<HouseStatusItem> { groupOrder.indexOf(it.group) }
                 .thenBy { it.name.lowercase(Locale.ROOT) }
         )
+        // Keep the door-open worker's entity list current (contacts only, no locks).
+        try {
+            val doorIds = _house.value
+                .filter { it.group == "Doors & locks" && (it.entityId.startsWith("binary_sensor.") || it.entityId == "sensor.door_door_open_closed") }
+                .map { it.entityId }.toSet()
+            if (doorIds.isNotEmpty()) {
+                appContext.getSharedPreferences("door_alerts", Context.MODE_PRIVATE)
+                    .edit().putStringSet("door_entity_ids", doorIds).apply()
+            }
+        } catch (e: Exception) { }
+        // Snapshot today's Ecobee runtimes and build the rolling 7-day view.
+        try {
+            val runtimePrefs = appContext.getSharedPreferences("climate_runtime", Context.MODE_PRIVATE)
+            val heating = states["sensor.heating_today"]?.optString("state")?.toDoubleOrNull()
+            val cooling = states["sensor.cooling_today"]?.optString("state")?.toDoubleOrNull()
+            val today = java.time.LocalDate.now()
+            if (heating != null && cooling != null) {
+                runtimePrefs.edit().putString(today.toString(), "$heating|$cooling").apply()
+            }
+            _climateWeek.value = (6 downTo 0).map { offset ->
+                val date = today.minusDays(offset.toLong())
+                val stored = runtimePrefs.getString(date.toString(), null)?.split("|")
+                val h = if (date == today && heating != null) heating else stored?.getOrNull(0)?.toDoubleOrNull() ?: 0.0
+                val c = if (date == today && cooling != null) cooling else stored?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+                ClimateRuntimeDay(dateIso = date.toString(), heatingHours = h, coolingHours = c)
+            }
+        } catch (e: Exception) { }
         saveCacheIfChanged()
     }
 

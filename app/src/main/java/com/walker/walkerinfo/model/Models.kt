@@ -36,6 +36,13 @@ data class HouseStatusItem(
     val temperatureUnit: String = ""
 )
 
+/** One day of Ecobee heating/cooling runtime (hours), for the 7-day climate totals. */
+data class ClimateRuntimeDay(
+    val dateIso: String,
+    val heatingHours: Double,
+    val coolingHours: Double
+)
+
 /** Next Garbage or Recycling pickup from HA's Waste Collection Schedule sensor. */
 data class WastePickup(
     val label: String,

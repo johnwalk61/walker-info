@@ -30,6 +30,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
@@ -69,6 +70,7 @@ import com.walker.walkerinfo.model.PirateWeatherSensor
 import com.walker.walkerinfo.model.WeatherField
 import com.walker.walkerinfo.model.WeatherForecastEntry
 import com.walker.walkerinfo.model.WastePickup
+import com.walker.walkerinfo.model.ClimateRuntimeDay
 import com.walker.walkerinfo.ui.theme.WalkerInfoTheme
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -131,6 +133,7 @@ fun App(
     val house by repository.house.collectAsState()
     val cameras by repository.cameras.collectAsState()
     val waste by repository.waste.collectAsState()
+    val climateWeek by repository.climateWeek.collectAsState()
     val cacheUpdatedAt by repository.cacheUpdatedAt.collectAsState()
     val houseDangerCount = house.count { item ->
         val severity = houseStatusLabel(item).second
@@ -161,6 +164,8 @@ fun App(
     var weatherSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.WeatherAlerts.isSpeakEnabled(appContext)) }
     var wasteReminders by remember { mutableStateOf(com.walker.walkerinfo.data.WasteReminders.isEnabled(appContext)) }
     var wasteSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.WasteReminders.isSpeakEnabled(appContext)) }
+    var doorAlerts by remember { mutableStateOf(com.walker.walkerinfo.data.DoorAlerts.isEnabled(appContext)) }
+    var doorSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.DoorAlerts.isSpeakEnabled(appContext)) }
     var honorDndSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.Speaker.honorDndEnabled(appContext)) }
     val weatherNotifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -176,6 +181,14 @@ fun App(
             wasteReminders = true
         } else {
             Toast.makeText(appContext, "Notifications not granted — waste reminders stay off.", Toast.LENGTH_LONG).show()
+        }
+    }
+    val doorNotifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            com.walker.walkerinfo.data.DoorAlerts.setEnabled(appContext, true)
+            doorAlerts = true
+        } else {
+            Toast.makeText(appContext, "Notifications not granted — door alerts stay off.", Toast.LENGTH_LONG).show()
         }
     }
     var selectedTab by remember { mutableStateOf(initialTab) }
@@ -256,6 +269,25 @@ fun App(
     fun setHonorDndSpeakEnabled(enabled: Boolean) {
         com.walker.walkerinfo.data.Speaker.setHonorDndEnabled(appContext, enabled)
         honorDndSpeak = enabled
+    }
+
+    fun setDoorAlertsEnabled(enabled: Boolean) {
+        if (!enabled) {
+            com.walker.walkerinfo.data.DoorAlerts.setEnabled(appContext, false)
+            doorAlerts = false
+        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            doorNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            com.walker.walkerinfo.data.DoorAlerts.setEnabled(appContext, true)
+            doorAlerts = true
+            Toast.makeText(appContext, "Door alerts on — checked every 15 minutes.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun setDoorSpeakEnabled(enabled: Boolean) {
+        com.walker.walkerinfo.data.DoorAlerts.setSpeakEnabled(appContext, enabled)
+        doorSpeak = enabled
     }
 
     fun checkForUpdates() {
@@ -484,6 +516,7 @@ fun App(
                 HouseInfoScreen(
                     house = house,
                     waste = waste,
+                    climateWeek = climateWeek,
                     cameras = cameras,
                     repository = repository,
                     modifier = Modifier.weight(1f).fillMaxWidth()
@@ -563,6 +596,10 @@ fun App(
             onWasteRemindersChange = { setWasteRemindersEnabled(it) },
             wasteSpeakOn = wasteSpeak,
             onWasteSpeakChange = { setWasteSpeakEnabled(it) },
+            doorAlertsOn = doorAlerts,
+            onDoorAlertsChange = { setDoorAlertsEnabled(it) },
+            doorSpeakOn = doorSpeak,
+            onDoorSpeakChange = { setDoorSpeakEnabled(it) },
             honorDndOn = honorDndSpeak,
             onHonorDndChange = { setHonorDndSpeakEnabled(it) },
             onTestVoice = {
@@ -626,6 +663,10 @@ private fun SettingsDialog(
     onWasteRemindersChange: (Boolean) -> Unit,
     wasteSpeakOn: Boolean,
     onWasteSpeakChange: (Boolean) -> Unit,
+    doorAlertsOn: Boolean,
+    onDoorAlertsChange: (Boolean) -> Unit,
+    doorSpeakOn: Boolean,
+    onDoorSpeakChange: (Boolean) -> Unit,
     honorDndOn: Boolean,
     onHonorDndChange: (Boolean) -> Unit,
     onTestVoice: () -> Unit,
@@ -656,6 +697,8 @@ private fun SettingsDialog(
                 SettingsSwitchRow("Speak weather alerts aloud", "Announce new weather alerts with the device voice", weatherSpeakOn, onWeatherSpeakChange)
                 SettingsSwitchRow("Waste reminders", "Put bins out tonight / bring back in — checked every 15 minutes", wasteRemindersOn, onWasteRemindersChange)
                 SettingsSwitchRow("Speak waste reminders aloud", "Announce waste reminders with the device voice", wasteSpeakOn, onWasteSpeakChange)
+                SettingsSwitchRow("Door alerts", "Notify if a door is left open over 15 minutes", doorAlertsOn, onDoorAlertsChange)
+                SettingsSwitchRow("Speak door alerts aloud", "Announce door alerts with the device voice", doorSpeakOn, onDoorSpeakChange)
                 SettingsSwitchRow("Respect Do Not Disturb", "Voice announcements only speak while DND is off", honorDndOn, onHonorDndChange)
                 SettingsRow("Test voice", "Hear a sample announcement") { onTestVoice() }
                 Spacer(Modifier.height(10.dp))
@@ -1552,6 +1595,7 @@ private fun FrigateStrip(cameras: List<String>, repository: HomeAssistantReposit
 private fun HouseInfoScreen(
     house: List<HouseStatusItem>,
     waste: List<WastePickup>,
+    climateWeek: List<ClimateRuntimeDay>,
     cameras: List<String>,
     repository: HomeAssistantRepository,
     modifier: Modifier = Modifier
@@ -1589,6 +1633,9 @@ private fun HouseInfoScreen(
                         WeatherSectionTitle(group)
                         items.forEach { item ->
                             HouseStatusRow(item, onTargetAdjust = { newTarget -> pendingClimate = item to newTarget })
+                        }
+                        if (group == "Climate") {
+                            ClimateWeekCard(climateWeek)
                         }
                     }
                 }
@@ -1632,6 +1679,69 @@ private fun HouseInfoScreen(
             },
             dismissButton = { TextButton(onClick = { pendingClimate = null }) { Text("Cancel") } }
         )
+    }
+}
+
+@Composable
+private fun ClimateWeekCard(week: List<ClimateRuntimeDay>) {
+    if (week.isEmpty()) return
+    val heatingTotal = week.sumOf { it.heatingHours }
+    val coolingTotal = week.sumOf { it.coolingHours }
+    fun fmt(value: Double): String = if (value >= 10) "%.0fh".format(value) else "%.1fh".format(value)
+    val maxHours = maxOf(week.maxOf { it.heatingHours }, week.maxOf { it.coolingHours }, 1.0)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Last 7 days: heating ${fmt(heatingTotal)} · cooling ${fmt(coolingTotal)}",
+                style = MaterialTheme.typography.titleSmall
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                week.forEach { day ->
+                    val date = runCatching { LocalDate.parse(day.dateIso) }.getOrNull()
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Box(
+                                Modifier.width(7.dp)
+                                    .height(maxOf(2.0, day.heatingHours / maxHours * 36).toInt().dp)
+                                    .background(
+                                        if (day.heatingHours > 0) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    )
+                            )
+                            Box(
+                                Modifier.width(7.dp)
+                                    .height(maxOf(2.0, day.coolingHours / maxHours * 36).toInt().dp)
+                                    .background(
+                                        if (day.coolingHours > 0) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    )
+                            )
+                        }
+                        Text(
+                            date?.dayOfWeek?.name?.first()?.toString() ?: "?",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.error))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Heating", style = MaterialTheme.typography.bodySmall)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Cooling", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }
 

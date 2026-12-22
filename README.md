@@ -7,7 +7,7 @@ Kotlin/Jetpack Compose Android app that shows Home Assistant `person.*` users on
 ## Android support
 
 - Minimum Android version: Android 12 (API 31)
-- Release version: 2.47 (`com.walker.walkerinfo`)
+- Release version: 2.48 (`com.walker.walkerinfo`)
 
 ## Home Assistant data expected
 
@@ -30,7 +30,7 @@ The app reconnects automatically after temporary connection loss, retrying with 
 
 ## Pirate Weather
 
-The Weather tab reads `weather.pirateweather` and all `sensor.pirateweather_*` entities exposed by HA. It shows current weather attributes, enabled Pirate Weather sensors, alerts, summaries, and hourly/daily forecasts requested from HA's `weather.get_forecasts` service. The sections are stacked vertically in one scroll, each with a full-width horizontal heading; the long sensor groups (Current measurements, Today, Next 24 hours) start collapsed — tap a heading to expand it. A search box filters sensors by name, entity ID, or value. An hourly temperature chart (with precipitation-chance bars) appears above "Next hours". Forecasts can be refreshed from the Weather tab or the app menu. An optional menu toggle enables notifications when a new Pirate Weather alert appears (checked every 15 minutes in the background). Arrival, weather and waste alerts can each optionally be spoken aloud with text-to-speech (Settings → Notifications, with a Test voice preview); a Respect Do Not Disturb toggle makes all voice announcements silent while DND is on.
+The Weather tab reads `weather.pirateweather` and all `sensor.pirateweather_*` entities exposed by HA. It shows current weather attributes, enabled Pirate Weather sensors, alerts, summaries, and hourly/daily forecasts requested from HA's `weather.get_forecasts` service. The sections are stacked vertically in one scroll, each with a full-width horizontal heading; the long sensor groups (Current measurements, Today, Next 24 hours) start collapsed — tap a heading to expand it. A search box filters sensors by name, entity ID, or value. An hourly temperature chart (with precipitation-chance bars) appears above "Next hours". Forecasts can be refreshed from the Weather tab or the app menu. An optional menu toggle enables notifications when a new Pirate Weather alert appears (checked every 15 minutes in the background). Arrival, weather, waste and door alerts can each optionally be spoken aloud with text-to-speech (Settings → Notifications, with a Test voice preview); a Respect Do Not Disturb toggle makes all voice announcements silent while DND is on. Door alerts notify when a door contact has been open over 15 minutes (contacts only, not locks).
 
 ## Info tab (house status)
 
@@ -39,7 +39,7 @@ The Info tab groups live house sensors with a summary banner at the top (problem
 - **Smoke & CO (X-Sense)** — alarm status, connection, mute and end-of-life sensors, plus smoke-alarm battery, signal strength and self-test results (`*smoke*` entities).
 - **Doors & locks** — front/back door contact sensors, the opening sensor, door open/closed sensor, lock status and the front-door lock, each with its last-changed time. Lock states are informational only (the lock sensor reports unreliably); open-door contacts still warn.
 - **Water & leaks** — leak/moisture binary sensors (e.g. laundry).
-- **Climate** — thermostat entities (e.g. Ecobee) with current/target temperature and HVAC action, plus Heating/Cooling Today runtime durations (`sensor.heating_today` / `sensor.cooling_today`, shown as e.g. "1h 45m today").
+- **Climate** — thermostat entities (e.g. Ecobee) with current/target temperature and HVAC action, plus Heating/Cooling Today runtime durations (`sensor.heating_today` / `sensor.cooling_today`, shown as e.g. "1h 45m today") and a locally tracked 7-day heating/cooling runtime chart with totals.
 - **Batteries** — `*_battery` levels and `*_battery_low` sensors, flagging low ones.
 - **Motion** — motion binary sensors (occupancy and camera-only motion excluded).
 
