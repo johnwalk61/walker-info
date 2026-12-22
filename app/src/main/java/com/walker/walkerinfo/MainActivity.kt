@@ -29,6 +29,12 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,6 +53,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
@@ -509,6 +523,7 @@ fun App(
                 PirateWeatherScreen(
                     weather = weather,
                     house = house,
+                    darkTheme = darkTheme,
                     onRefresh = repository::refreshWeatherForecasts,
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
@@ -827,11 +842,123 @@ private fun UpdateAvailableDialog(update: AppUpdate, onDismiss: () -> Unit) {
     )
 }
 
+@OptIn(ExperimentalTextApi::class)
+private val TallTempFontFamily = FontFamily(
+    Font(
+        R.font.google_sans_flex,
+        FontWeight.Normal,
+        variationSettings = FontVariation.Settings(
+            FontVariation.width(52f),
+            FontVariation.Setting("ROND", 100f)
+        )
+    )
+)
+
+/** Full-screen ambient gradient by HA weather condition (Overcast-style). */
+private fun conditionGradient(condition: String, dark: Boolean): Brush {
+    val stops = when (condition) {
+        "sunny" -> if (dark) listOf(Color(0xFF0B1E3A), Color(0xFF14406E)) else listOf(Color(0xFF4A90D9), Color(0xFFBFE3FF))
+        "clear-night" -> listOf(Color(0xFF070B1E), Color(0xFF17264A))
+        "rain", "pouring", "drizzle", "lightning", "lightning-rainy", "hail" ->
+            if (dark) listOf(Color(0xFF101820), Color(0xFF22303E)) else listOf(Color(0xFF5B7A99), Color(0xFFB9CBD9))
+        "snow", "snowy-rainy" ->
+            if (dark) listOf(Color(0xFF1B2735), Color(0xFF33455A)) else listOf(Color(0xFFDCE9F5), Color(0xFFF4F9FF))
+        else -> if (dark) listOf(Color(0xFF14181D), Color(0xFF1E242E)) else listOf(Color(0xFFF2F5F9), Color(0xFFE3EAF2))
+    }
+    return Brush.verticalGradient(stops)
+}
+
+/** Animated weather backdrop (rain streaks, drifting snow, sun glow, stars). */
+@Composable
+private fun WeatherEffectLayer(icon: String, modifier: Modifier = Modifier) {
+    val effect = when (icon) {
+        "rain", "pouring", "drizzle", "lightning", "lightning-rainy", "hail" -> "rain"
+        "snow", "snowy-rainy" -> "snow"
+        "sunny" -> "sun"
+        "clear-night" -> "stars"
+        else -> "none"
+    }
+    if (effect == "none") return
+    val duration = if (effect == "rain") 650 else 5000
+    val transition = rememberInfiniteTransition(label = "weather-effect")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = duration, easing = LinearEasing), RepeatMode.Restart),
+        label = "weather-effect-progress"
+    )
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        when (effect) {
+            "sun" -> {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFFC94D).copy(alpha = 0.35f), Color.Transparent),
+                        center = Offset(w * 0.85f, h * 0.15f),
+                        radius = w * 0.55f
+                    ),
+                    radius = w * 0.55f,
+                    center = Offset(w * 0.85f, h * 0.15f)
+                )
+            }
+            "stars" -> {
+                for (i in 0 until 60) {
+                    val x = ((i * 137) % 1000) / 1000f * w
+                    val y = ((i * 89) % 1000) / 1000f * h
+                    drawCircle(Color.White.copy(alpha = 0.25f + (i % 5) * 0.12f), radius = 1.6f, center = Offset(x, y))
+                }
+            }
+            "rain" -> {
+                val count = (w / 14).toInt().coerceIn(40, 140)
+                for (i in 0 until count) {
+                    val seedX = ((i * 97) % 1000) / 1000f
+                    val seedY = ((i * 57) % 1000) / 1000f
+                    val x = seedX * w
+                    val y = ((seedY + progress) % 1f) * h
+                    drawLine(Color(0xFF7FB2E5).copy(alpha = 0.35f), Offset(x, y), Offset(x - 4f, y + 14f), strokeWidth = 2f)
+                }
+            }
+            "snow" -> {
+                val count = (w / 16).toInt().coerceIn(30, 110)
+                val drift = kotlin.math.sin(progress * 6.283f)
+                for (i in 0 until count) {
+                    val seedX = ((i * 131) % 1000) / 1000f
+                    val seedY = ((i * 71) % 1000) / 1000f
+                    val x = (seedX * w + drift * 10f * (i % 3 + 1)).coerceIn(0f, w)
+                    val y = ((seedY + progress) % 1f) * h
+                    drawCircle(Color.White.copy(alpha = 0.75f), radius = 2f + (i % 3), center = Offset(x, y))
+                }
+            }
+        }
+    }
+}
+
+private fun moonPhaseText(date: LocalDate): String {
+    val synodic = 29.53058867
+    val knownNewMoon = LocalDate.of(2000, 1, 6).toEpochDay().toDouble()
+    val age = (((date.toEpochDay() - knownNewMoon) % synodic) + synodic) % synodic
+    val illumination = (1 - kotlin.math.cos(2 * Math.PI * age / synodic)) / 2
+    val emoji = when {
+        age < 1.84 -> "🌑"
+        age < 5.53 -> "🌒"
+        age < 9.22 -> "🌓"
+        age < 12.91 -> "🌔"
+        age < 16.61 -> "🌕"
+        age < 20.30 -> "🌖"
+        age < 23.99 -> "🌗"
+        age < 27.68 -> "🌘"
+        else -> "🌑"
+    }
+    return "$emoji ${kotlin.math.round(illumination * 100).toInt()}% lit"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PirateWeatherScreen(
     weather: PirateWeatherData,
     house: List<HouseStatusItem>,
+    darkTheme: Boolean,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -864,10 +991,12 @@ private fun PirateWeatherScreen(
 
     // Sections stay stacked in one vertical scroll. Headings are full-width,
     // single-line horizontal titles above each section (see WeatherSectionHeader).
+    Box(modifier.background(conditionGradient(weather.condition, darkTheme))) {
+        WeatherEffectLayer(icon = weather.condition, modifier = Modifier.matchParentSize())
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         isRefreshing = weather.forecastLoading,
         onRefresh = onRefresh,
-        modifier = modifier
+        modifier = Modifier.fillMaxSize()
     ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
@@ -954,21 +1083,43 @@ private fun PirateWeatherScreen(
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Now", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         val temperature = weather.currentFields.firstOrNull { it.label.equals("Temperature", true) }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(weatherEmoji(weather.condition), style = MaterialTheme.typography.displaySmall)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    weather.condition.replace('-', ' ').replaceFirstChar { it.uppercase() },
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 1
-                                )
-                                if (temperature != null) {
-                                    Text("${temperature.value}${temperature.unit}", style = MaterialTheme.typography.headlineMedium, maxLines = 1)
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(weatherEmoji(weather.condition), style = MaterialTheme.typography.displayMedium)
+                            if (temperature != null) {
+                                val roundedTemp = temperature.value.toDoubleOrNull()
+                                    ?.let { kotlin.math.round(it).toInt().toString() } ?: temperature.value
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Text(
+                                        roundedTemp,
+                                        fontFamily = TallTempFontFamily,
+                                        fontSize = 84.sp,
+                                        lineHeight = 74.sp,
+                                        letterSpacing = (-2).sp
+                                    )
+                                    if (temperature.unit.isNotBlank()) {
+                                        Text(
+                                            temperature.unit,
+                                            fontFamily = TallTempFontFamily,
+                                            fontSize = 28.sp,
+                                            lineHeight = 28.sp,
+                                            modifier = Modifier.padding(top = 10.dp)
+                                        )
+                                    }
                                 }
                             }
+                            Text(
+                                weather.condition.replace('-', ' ').replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1
+                            )
                         }
-                        WeatherFieldsGrid(weather.currentFields.filterNot { it.label.equals("Temperature", true) })
+                        WeatherFieldsGrid(
+                            weather.currentFields.filterNot { it.label.equals("Temperature", true) } +
+                                WeatherField("Moon", moonPhaseText(LocalDate.now()), "")
+                        )
                     }
                 }
             }
@@ -1056,6 +1207,7 @@ private fun PirateWeatherScreen(
                 item { Text("No Pirate Weather sensors were returned by Home Assistant.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
+    }
     }
     }
 }
