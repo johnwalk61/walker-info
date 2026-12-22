@@ -1,5 +1,6 @@
 package com.walker.walkerinfo.data
 
+import android.app.NotificationManager
 import android.content.Context
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
@@ -13,8 +14,23 @@ import kotlin.coroutines.resume
  *  finishes (or fails/times out). Used by the background alert workers and
  *  the Settings test-voice preview. Fails silently if no voice is available. */
 object Speaker {
-    suspend fun speak(context: Context, text: String) {
+    /** True when Do Not Disturb (or any interruption filter) is currently on. */
+    fun isDndOn(context: Context): Boolean {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        return runCatching { nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL }.getOrDefault(false)
+    }
+
+    /** Global "Respect Do Not Disturb" preference (Settings → Notifications). */
+    fun honorDndEnabled(context: Context): Boolean =
+        context.getSharedPreferences("walker_prefs", Context.MODE_PRIVATE).getBoolean("speak_honor_dnd", false)
+
+    fun setHonorDndEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("walker_prefs", Context.MODE_PRIVATE).edit().putBoolean("speak_honor_dnd", enabled).apply()
+    }
+
+    suspend fun speak(context: Context, text: String, userInitiated: Boolean = false) {
         if (text.isBlank()) return
+        if (!userInitiated && honorDndEnabled(context) && isDndOn(context)) return
         withTimeoutOrNull(25_000) {
             suspendCancellableCoroutine<Unit> { cont ->
                 var tts: TextToSpeech? = null

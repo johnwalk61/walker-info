@@ -161,6 +161,7 @@ fun App(
     var weatherSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.WeatherAlerts.isSpeakEnabled(appContext)) }
     var wasteReminders by remember { mutableStateOf(com.walker.walkerinfo.data.WasteReminders.isEnabled(appContext)) }
     var wasteSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.WasteReminders.isSpeakEnabled(appContext)) }
+    var honorDndSpeak by remember { mutableStateOf(com.walker.walkerinfo.data.Speaker.honorDndEnabled(appContext)) }
     val weatherNotifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, true)
@@ -250,6 +251,11 @@ fun App(
     fun setWasteSpeakEnabled(enabled: Boolean) {
         com.walker.walkerinfo.data.WasteReminders.setSpeakEnabled(appContext, enabled)
         wasteSpeak = enabled
+    }
+
+    fun setHonorDndSpeakEnabled(enabled: Boolean) {
+        com.walker.walkerinfo.data.Speaker.setHonorDndEnabled(appContext, enabled)
+        honorDndSpeak = enabled
     }
 
     fun checkForUpdates() {
@@ -557,9 +563,11 @@ fun App(
             onWasteRemindersChange = { setWasteRemindersEnabled(it) },
             wasteSpeakOn = wasteSpeak,
             onWasteSpeakChange = { setWasteSpeakEnabled(it) },
+            honorDndOn = honorDndSpeak,
+            onHonorDndChange = { setHonorDndSpeakEnabled(it) },
             onTestVoice = {
                 updateScope.launch {
-                    Speaker.speak(appContext, "Walker Info test voice. Arrival, weather and waste announcements will sound like this.")
+                    Speaker.speak(appContext, "Walker Info test voice. Arrival, weather and waste announcements will sound like this.", userInitiated = true)
                 }
             },
             onOpenConnection = { settingsPageOpen = false; settingsOpen = true },
@@ -618,6 +626,8 @@ private fun SettingsDialog(
     onWasteRemindersChange: (Boolean) -> Unit,
     wasteSpeakOn: Boolean,
     onWasteSpeakChange: (Boolean) -> Unit,
+    honorDndOn: Boolean,
+    onHonorDndChange: (Boolean) -> Unit,
     onTestVoice: () -> Unit,
     onOpenConnection: () -> Unit,
     onReconnect: () -> Unit,
@@ -646,6 +656,7 @@ private fun SettingsDialog(
                 SettingsSwitchRow("Speak weather alerts aloud", "Announce new weather alerts with the device voice", weatherSpeakOn, onWeatherSpeakChange)
                 SettingsSwitchRow("Waste reminders", "Put bins out tonight / bring back in — checked every 15 minutes", wasteRemindersOn, onWasteRemindersChange)
                 SettingsSwitchRow("Speak waste reminders aloud", "Announce waste reminders with the device voice", wasteSpeakOn, onWasteSpeakChange)
+                SettingsSwitchRow("Respect Do Not Disturb", "Voice announcements only speak while DND is off", honorDndOn, onHonorDndChange)
                 SettingsRow("Test voice", "Hear a sample announcement") { onTestVoice() }
                 Spacer(Modifier.height(10.dp))
                 Text("APPEARANCE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
