@@ -216,7 +216,7 @@ class WalkerGlanceWidget : GlanceAppWidget() {
             val icon = if (kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
             val rel = when (bestDays) {
                 0L -> "today"
-                1L -> "out tonight"
+                1L -> "tomorrow · out tonight"
                 else -> "in ${bestDays}d"
             }
             val dateLabel = date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d"))

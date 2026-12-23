@@ -2010,12 +2010,12 @@ private fun WasteCard(waste: List<WastePickup>) {
             waste.forEach { pickup ->
                 val rel = when (pickup.daysUntil) {
                     0 -> "today"
-                    1 -> "out tonight"
+                    1 -> "tomorrow · out tonight"
                     else -> "in ${pickup.daysUntil}d"
                 }
                 val dateLabel = runCatching {
                     LocalDate.parse(pickup.dateIso)
-                        .format(java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.ROOT))
+                        .format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()))
                 }.getOrDefault(pickup.dateIso)
                 val icon = if (pickup.kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
                 Text(

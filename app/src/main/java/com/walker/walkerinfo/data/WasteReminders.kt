@@ -106,7 +106,7 @@ class WasteReminderWorker(context: Context, params: WorkerParameters) : Coroutin
             if (tomorrowKinds.isNotBlank()) {
                 val dedupeKey = "evening_notified_$tomorrow"
                 if (!prefs.getBoolean(dedupeKey, false)) {
-                    val dateLabel = tomorrow.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.ROOT))
+                    val dateLabel = tomorrow.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()))
                     val title = "Put the bins out tonight"
                     val body = "Tomorrow is $tomorrowKinds pickup ($dateLabel). Put it out this evening."
                     notify(ctx, title, body, dedupeKey.hashCode())
