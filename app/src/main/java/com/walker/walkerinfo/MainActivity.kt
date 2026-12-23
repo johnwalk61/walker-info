@@ -494,6 +494,24 @@ fun App(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (selectedPersonId != null) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.clickable {
+                                        selectedPersonId = null
+                                        zoomRequest++
+                                    }
+                                ) {
+                                    Text(
+                                        "Family",
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                             people.forEach { person ->
                                 val isHome = person.state == "home"
                                 Surface(
@@ -2356,9 +2374,8 @@ private fun PeopleMap(
     var lastSelectedPersonId by remember { mutableStateOf<String?>(null) }
     var lastMapStyle by remember { mutableStateOf("") }
     val phoneResolver = rememberPersonPhoneResolver(people)
-    Box(modifier) {
     AndroidView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier,
         factory = { context ->
             MapView(context).apply {
                 setTileSource(if (mapStyle == "hybrid") SatelliteTileSource else TileSourceFactory.MAPNIK)
@@ -2440,13 +2457,6 @@ private fun PeopleMap(
             map.invalidate()
         }
     )
-    if (selectedPersonId != null) {
-        Button(
-            onClick = { onPersonSelected(null) },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
-        ) { Text("Family") }
-    }
-    }
 }
 
 private val markerColors = listOf(
