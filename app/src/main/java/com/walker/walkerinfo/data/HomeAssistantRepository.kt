@@ -45,6 +45,10 @@ class HomeAssistantRepository(context: Context) {
     @Volatile private var connectionGeneration = 0
     private var nextId = 1
     private var reconnectAttempt = 0
+    // True after the first successful auth in this process; used to keep
+    // transient cold-launch failures (network/DNS not ready yet) from being
+    // reported as a lost connection.
+    private var hasConnectedOnce = false
     private val reconnectHandler = Handler(Looper.getMainLooper())
     private var reconnectRunnable: Runnable? = null
     private val reconnectDelaysSeconds = listOf(2L, 5L, 10L, 20L, 30L, 60L)
@@ -215,6 +219,7 @@ class HomeAssistantRepository(context: Context) {
 
                         "auth_ok" -> {
                             reconnectAttempt = 0
+                            hasConnectedOnce = true
                             onStatus("Connected")
                             webSocket.send(JSONObject().apply {
                                 put("id", nextId++)
@@ -252,7 +257,13 @@ class HomeAssistantRepository(context: Context) {
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (!isCurrentConnection()) return
                     socket = null
-                    scheduleReconnect(generation, onStatus, t.message ?: "connection error")
+                    val friendlyReason = when (t) {
+                        is java.net.UnknownHostException -> "waiting for network/DNS"
+                        is java.net.SocketTimeoutException -> "connection timed out"
+                        is java.net.ConnectException -> "couldn't reach Home Assistant"
+                        else -> t.message ?: "connection error"
+                    }
+                    scheduleReconnect(generation, onStatus, friendlyReason)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -270,11 +281,19 @@ class HomeAssistantRepository(context: Context) {
     private fun scheduleReconnect(generation: Int, onStatus: (String) -> Unit, reason: String) {
         if (!shouldReconnect || generation != connectionGeneration) return
         cancelScheduledReconnect()
+        val attemptIndex = reconnectAttempt
         val delaySeconds = reconnectDelaysSeconds[
-            reconnectAttempt.coerceAtMost(reconnectDelaysSeconds.lastIndex)
+            attemptIndex.coerceAtMost(reconnectDelaysSeconds.lastIndex)
         ]
         reconnectAttempt++
-        onStatus("Connection lost ($reason). Retrying in ${delaySeconds}s…")
+        // Before the first successful connection in this process, early
+        // failures are almost always the network/DNS still waking up at
+        // launch — report "Connecting…" instead of an alarming lost message.
+        if (!hasConnectedOnce && attemptIndex < 2) {
+            onStatus("Connecting to Home Assistant…")
+        } else {
+            onStatus("Connection lost ($reason). Retrying in ${delaySeconds}s…")
+        }
         val retry = Runnable {
             reconnectRunnable = null
             if (shouldReconnect && generation == connectionGeneration) openSocket(onStatus)
