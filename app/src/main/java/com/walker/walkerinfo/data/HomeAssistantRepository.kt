@@ -563,8 +563,9 @@ class HomeAssistantRepository(context: Context) {
             if (label.isNotBlank()) entries += date to label
         }
         entries.sortBy { it.first }
-        // Soonest three pickups of any kind, chronologically (covers GreenBin/organics-style labels too).
-        _waste.value = entries.take(3).map { (date, label) ->
+        // Next pickup per kind only (soonest Garbage, soonest Recycling, …),
+        // chronologically — no repeats of the same kind in the list.
+        val pickups = entries.map { (date, label) ->
             val kind = when {
                 label.contains("Recycling", ignoreCase = true) -> "Recycling"
                 label.contains("Garbage", ignoreCase = true) -> "Garbage"
@@ -577,6 +578,7 @@ class HomeAssistantRepository(context: Context) {
                 daysUntil = java.time.temporal.ChronoUnit.DAYS.between(today, date).toInt()
             )
         }
+        _waste.value = pickups.distinctBy { it.kind }.take(3)
         saveCacheIfChanged()
     }
 
@@ -892,7 +894,7 @@ class HomeAssistantRepository(context: Context) {
                         dateIso = dateIso,
                         daysUntil = java.time.temporal.ChronoUnit.DAYS.between(today, date).toInt()
                     )
-                }.sortedBy { it.dateIso }
+                }.sortedBy { it.dateIso }.distinctBy { it.kind }.take(3)
             }
         }
     }

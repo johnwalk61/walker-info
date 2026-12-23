@@ -197,30 +197,29 @@ class WalkerGlanceWidget : GlanceAppWidget() {
         private fun wasteLine(snapshot: JSONObject?): Pair<String, Boolean> {
             val waste = snapshot?.optJSONArray("waste") ?: return "" to false
             val today = LocalDate.now()
-            var bestKind: String? = null
-            var bestDays = Long.MAX_VALUE
-            var bestDate: LocalDate? = null
+            val entries = mutableListOf<Triple<String, LocalDate, Long>>()
             for (i in 0 until waste.length()) {
                 val item = waste.optJSONObject(i) ?: continue
                 val date = runCatching { LocalDate.parse(item.optString("date")) }.getOrNull() ?: continue
                 val days = ChronoUnit.DAYS.between(today, date)
                 if (days < 0) continue
-                if (days < bestDays) {
-                    bestKind = item.optString("kind").ifBlank { "Pickup" }
-                    bestDays = days
-                    bestDate = date
-                }
+                entries += Triple(item.optString("kind").ifBlank { "Pickup" }, date, days)
             }
-            val kind = bestKind ?: return "" to false
-            val date = bestDate ?: return "" to false
-            val icon = if (kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
+            val bestDays = entries.minOfOrNull { it.third } ?: return "" to false
+            // Group every kind due on the soonest day onto the one line.
+            val sameDay = entries.filter { it.third == bestDays }.distinctBy { it.first }
+            val kinds = sameDay.joinToString(" + ") { (kind, _, _) ->
+                val icon = if (kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
+                "$icon $kind"
+            }
+            val date = sameDay.first().second
             val rel = when (bestDays) {
                 0L -> "today"
                 1L -> "tomorrow · out tonight"
                 else -> "in ${bestDays}d"
             }
             val dateLabel = date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d"))
-            return "$icon $kind: $dateLabel · $rel" to (bestDays <= 1)
+            return "$kinds: $dateLabel · $rel" to (bestDays <= 1)
         }
 
         /** Attention-needed count mirroring the Info tab summary's danger rules. */

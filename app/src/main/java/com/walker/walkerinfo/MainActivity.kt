@@ -2007,7 +2007,29 @@ private fun WasteCard(waste: List<WastePickup>) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("🗑 Waste collection", style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            waste.forEach { pickup ->
+            // Evening-before (6–9pm, matching the reminder worker) put-out banner.
+            if (java.time.LocalTime.now().hour in 18..20) {
+                val tonightKinds = waste.filter { it.daysUntil == 1 }.map { it.kind }.distinct()
+                if (tonightKinds.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "🌙 Put out tonight: ${tonightKinds.joinToString(" + ")}",
+                            modifier = Modifier.padding(10.dp),
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+            }
+            // Same-day pickups share one line: "🗑 Garbage + ♻ Recycling: …".
+            waste.groupBy { it.dateIso }.values.forEach { sameDay ->
+                val pickup = sameDay.first()
                 val rel = when (pickup.daysUntil) {
                     0 -> "today"
                     1 -> "tomorrow · out tonight"
@@ -2017,9 +2039,12 @@ private fun WasteCard(waste: List<WastePickup>) {
                     LocalDate.parse(pickup.dateIso)
                         .format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()))
                 }.getOrDefault(pickup.dateIso)
-                val icon = if (pickup.kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
+                val kinds = sameDay.joinToString(" + ") { item ->
+                    val icon = if (item.kind.equals("Recycling", ignoreCase = true)) "♻" else "🗑"
+                    "$icon ${item.kind}"
+                }
                 Text(
-                    "$icon ${pickup.kind}: $dateLabel · $rel",
+                    "$kinds: $dateLabel · $rel",
                     style = if (pickup.daysUntil <= 1) {
                         MaterialTheme.typography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                     } else {
