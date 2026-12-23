@@ -2455,17 +2455,28 @@ private fun PeopleMap(
                 val maxLongitude = locatedPeople.maxOf { it.longitude!! }
                 val latitudeSpan = (maxLatitude - minLatitude).coerceAtLeast(0.02)
                 val longitudeSpan = (maxLongitude - minLongitude).coerceAtLeast(0.02)
-                val latitudePadding = latitudeSpan * 0.18
-                val longitudePadding = longitudeSpan * 0.18
+                val latitudePadding = latitudeSpan * 0.08
+                val longitudePadding = longitudeSpan * 0.08
                 val bounds = BoundingBox(
                     (maxLatitude + latitudePadding).coerceAtMost(85.0),
                     (maxLongitude + longitudePadding).coerceAtMost(180.0),
                     (minLatitude - latitudePadding).coerceAtLeast(-85.0),
                     (minLongitude - longitudePadding).coerceAtLeast(-180.0)
                 )
-                val paddingPixels = (36 * map.resources.displayMetrics.density).toInt()
+                val paddingPixels = (18 * map.resources.displayMetrics.density).toInt()
                 map.post {
-                    map.zoomToBoundingBox(bounds, true, paddingPixels)
+                    map.zoomToBoundingBox(bounds, false, paddingPixels)
+                    // Family/default view should land at a usable local zoom,
+                    // not halfway between towns when someone is far out.
+                    if (map.zoomLevelDouble < 12.5) {
+                        map.controller.setZoom(12.5)
+                        map.controller.setCenter(
+                            GeoPoint(
+                                (minLatitude + maxLatitude) / 2.0,
+                                (minLongitude + maxLongitude) / 2.0
+                            )
+                        )
+                    }
                     map.invalidate()
                 }
             }
