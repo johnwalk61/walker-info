@@ -91,6 +91,9 @@ import com.walker.walkerinfo.model.WastePickup
 import com.walker.walkerinfo.model.ClimateRuntimeDay
 import com.walker.walkerinfo.ui.theme.WalkerInfoTheme
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.MapTileIndex
@@ -218,6 +221,7 @@ fun App(
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var settingsPageOpen by remember { mutableStateOf(false) }
     var zoomRequest by remember { mutableStateOf(0) }
+    var focusRequest by remember { mutableStateOf(0) }
     var url by remember { mutableStateOf(repository.getUrl()) }
     var token by remember { mutableStateOf(repository.getToken()) }
     var frigateUrl by remember { mutableStateOf(getFrigateUrl(appContext)) }
@@ -473,8 +477,12 @@ fun App(
                         PeopleMap(
                             people = people,
                             zoomRequest = zoomRequest,
+                            focusRequest = focusRequest,
                             selectedPersonId = selectedPersonId,
-                            onPersonSelected = { selectedPersonId = it },
+                            onPersonSelected = { id ->
+                                selectedPersonId = id
+                                if (id != null) focusRequest++
+                            },
                             mapStyle = mapStyle,
                             modifier = Modifier.weight(0.36f).fillMaxWidth().padding(horizontal = 10.dp)
                         )
@@ -517,7 +525,10 @@ fun App(
                                 Surface(
                                     color = if (isHome) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                                     shape = RoundedCornerShape(50),
-                                    modifier = Modifier.clickable { selectedPersonId = person.entityId }
+                                    modifier = Modifier.clickable {
+                                        selectedPersonId = person.entityId
+                                        focusRequest++
+                                    }
                                 ) {
                                     Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Surface(
@@ -2364,6 +2375,7 @@ private val SatelliteTileSource = EsriSatelliteTileSource()
 private fun PeopleMap(
     people: List<PersonLocation>,
     zoomRequest: Int,
+    focusRequest: Int = 0,
     selectedPersonId: String?,
     onPersonSelected: (String?) -> Unit,
     mapStyle: String = "standard",
@@ -2371,8 +2383,15 @@ private fun PeopleMap(
 ) {
     var lastFitSignature by remember { mutableStateOf("") }
     var lastFitRequest by remember { mutableStateOf(-1) }
+    var lastFocusRequest by remember { mutableStateOf(-1) }
     var lastSelectedPersonId by remember { mutableStateOf<String?>(null) }
     var lastMapStyle by remember { mutableStateOf("") }
+    // Set when the user pinch-zooms or pans the map themselves; while set,
+    // location updates must not move the camera again.
+    val manualCamera = remember { mutableStateOf(false) }
+    // Timestamp of the last programmatic camera move, so the resulting
+    // scroll/zoom events aren't mistaken for manual gestures.
+    val programmaticAt = remember { mutableLongStateOf(0L) }
     val phoneResolver = rememberPersonPhoneResolver(people)
     AndroidView(
         modifier = modifier,
@@ -2380,6 +2399,16 @@ private fun PeopleMap(
             MapView(context).apply {
                 setTileSource(if (mapStyle == "hybrid") SatelliteTileSource else TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
+                addMapListener(object : MapListener {
+                    override fun onScroll(event: ScrollEvent?): Boolean {
+                        if (System.currentTimeMillis() - programmaticAt.longValue > 1500L) manualCamera.value = true
+                        return false
+                    }
+                    override fun onZoom(event: ZoomEvent?): Boolean {
+                        if (System.currentTimeMillis() - programmaticAt.longValue > 1500L) manualCamera.value = true
+                        return false
+                    }
+                })
                 controller.setZoom(2.0)
                 controller.setCenter(GeoPoint(20.0, 0.0))
             }
@@ -2415,6 +2444,8 @@ private fun PeopleMap(
             val locationsChanged = locationsSignature != lastFitSignature
             val selectionChanged = selectedPersonId != lastSelectedPersonId
             val fitRequested = zoomRequest != lastFitRequest
+            val focusRequested = focusRequest != lastFocusRequest
+            val manualOverride = manualCamera.value
 
             fun fitAllPeople() {
                 if (locatedPeople.isEmpty()) return
@@ -2440,19 +2471,27 @@ private fun PeopleMap(
             }
 
             val selectedPerson = locatedPeople.firstOrNull { it.entityId == selectedPersonId }
-            if (selectedPerson != null && (selectionChanged || locationsChanged)) {
-                // Stay focused on the selected person, including as they move.
+            if (selectedPerson != null && (selectionChanged || focusRequested || (locationsChanged && !manualOverride))) {
+                // Stay focused on the selected person, including as they move —
+                // unless the user has manually zoomed/panned since selecting them.
+                manualCamera.value = false
+                programmaticAt.longValue = System.currentTimeMillis()
                 val point = GeoPoint(selectedPerson.latitude!!, selectedPerson.longitude!!)
                 map.post {
                     map.controller.setZoom(15.0)
                     map.controller.animateTo(point)
                 }
-            } else if (locatedPeople.isNotEmpty() && (locationsChanged || fitRequested || selectionChanged)) {
+            } else if (locatedPeople.isNotEmpty() && (fitRequested || selectionChanged || (locationsChanged && !manualOverride))) {
+                // Family / zoom-to-people and selection changes always move the
+                // camera; plain location updates only do when untouched manually.
+                manualCamera.value = false
+                programmaticAt.longValue = System.currentTimeMillis()
                 fitAllPeople()
             }
 
             lastFitSignature = locationsSignature
             lastFitRequest = zoomRequest
+            lastFocusRequest = focusRequest
             lastSelectedPersonId = selectedPersonId
             map.invalidate()
         }
