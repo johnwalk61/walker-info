@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
@@ -484,7 +485,7 @@ fun App(
                                 if (id != null) focusRequest++
                             },
                             mapStyle = mapStyle,
-                            modifier = Modifier.weight(0.36f).fillMaxWidth().padding(horizontal = 10.dp)
+                            modifier = Modifier.weight(0.36f).fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp))
                         )
                         PeopleHistory(
                             people = people,
@@ -2386,12 +2387,15 @@ private fun PeopleMap(
     var lastFocusRequest by remember { mutableStateOf(-1) }
     var lastSelectedPersonId by remember { mutableStateOf<String?>(null) }
     var lastMapStyle by remember { mutableStateOf("") }
+    // True until the first family fit has been applied with people present,
+    // so a load that finishes after the first frame still frames everyone.
+    var initialFitPending by remember { mutableStateOf(true) }
     // Set when the user pinch-zooms or pans the map themselves; while set,
     // location updates must not move the camera again.
     val manualCamera = remember { mutableStateOf(false) }
     // Timestamp of the last programmatic camera move, so the resulting
     // scroll/zoom events aren't mistaken for manual gestures.
-    val programmaticAt = remember { mutableLongStateOf(0L) }
+    val programmaticAt = remember { mutableLongStateOf(System.currentTimeMillis()) }
     val phoneResolver = rememberPersonPhoneResolver(people)
     AndroidView(
         modifier = modifier,
@@ -2399,6 +2403,10 @@ private fun PeopleMap(
             MapView(context).apply {
                 setTileSource(if (mapStyle == "hybrid") SatelliteTileSource else TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
+                controller.setZoom(2.0)
+                controller.setCenter(GeoPoint(20.0, 0.0))
+                // Listener registered after the startup zoom/center so those
+                // programmatic moves aren't mistaken for manual gestures.
                 addMapListener(object : MapListener {
                     override fun onScroll(event: ScrollEvent?): Boolean {
                         if (System.currentTimeMillis() - programmaticAt.longValue > 1500L) manualCamera.value = true
@@ -2409,8 +2417,6 @@ private fun PeopleMap(
                         return false
                     }
                 })
-                controller.setZoom(2.0)
-                controller.setCenter(GeoPoint(20.0, 0.0))
             }
         },
         update = { map ->
@@ -2449,6 +2455,7 @@ private fun PeopleMap(
 
             fun fitAllPeople() {
                 if (locatedPeople.isEmpty()) return
+                initialFitPending = false
                 val minLatitude = locatedPeople.minOf { it.latitude!! }
                 val maxLatitude = locatedPeople.maxOf { it.latitude!! }
                 val minLongitude = locatedPeople.minOf { it.longitude!! }
@@ -2464,21 +2471,30 @@ private fun PeopleMap(
                     (minLongitude - longitudePadding).coerceAtLeast(-180.0)
                 )
                 val paddingPixels = (18 * map.resources.displayMetrics.density).toInt()
-                map.post {
-                    map.zoomToBoundingBox(bounds, false, paddingPixels)
-                    // Family/default view should land at a usable local zoom,
-                    // not halfway between towns when someone is far out.
-                    if (map.zoomLevelDouble < 12.5) {
-                        map.controller.setZoom(12.5)
-                        map.controller.setCenter(
-                            GeoPoint(
-                                (minLatitude + maxLatitude) / 2.0,
-                                (minLongitude + maxLongitude) / 2.0
+                // zoomToBoundingBox needs a laid-out map size; on first load
+                // the view may still be 0x0, in which case retry next frame
+                // instead of fitting to a zero-size map (world zoom).
+                lateinit var applyFit: Runnable
+                applyFit = Runnable {
+                    if (map.width == 0 || map.height == 0) {
+                        map.post(applyFit)
+                    } else {
+                        map.zoomToBoundingBox(bounds, false, paddingPixels)
+                        // Family/default view should land at a usable local zoom,
+                        // not halfway between towns when someone is far out.
+                        if (map.zoomLevelDouble < 12.5) {
+                            map.controller.setZoom(12.5)
+                            map.controller.setCenter(
+                                GeoPoint(
+                                    (minLatitude + maxLatitude) / 2.0,
+                                    (minLongitude + maxLongitude) / 2.0
+                                )
                             )
-                        )
+                        }
+                        map.invalidate()
                     }
-                    map.invalidate()
                 }
+                map.post(applyFit)
             }
 
             val selectedPerson = locatedPeople.firstOrNull { it.entityId == selectedPersonId }
@@ -2486,13 +2502,14 @@ private fun PeopleMap(
                 // Stay focused on the selected person, including as they move —
                 // unless the user has manually zoomed/panned since selecting them.
                 manualCamera.value = false
+                initialFitPending = false
                 programmaticAt.longValue = System.currentTimeMillis()
                 val point = GeoPoint(selectedPerson.latitude!!, selectedPerson.longitude!!)
                 map.post {
                     map.controller.setZoom(15.0)
                     map.controller.animateTo(point)
                 }
-            } else if (locatedPeople.isNotEmpty() && (fitRequested || selectionChanged || (locationsChanged && !manualOverride))) {
+            } else if (locatedPeople.isNotEmpty() && (fitRequested || selectionChanged || (initialFitPending && !manualOverride) || (locationsChanged && !manualOverride))) {
                 // Family / zoom-to-people and selection changes always move the
                 // camera; plain location updates only do when untouched manually.
                 manualCamera.value = false

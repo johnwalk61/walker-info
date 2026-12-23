@@ -7,7 +7,7 @@ Kotlin/Jetpack Compose Android app that shows Home Assistant `person.*` users on
 ## Android support
 
 - Minimum Android version: Android 12 (API 31)
-- Release version: 2.55 (`com.walker.walkerinfo`)
+- Release version: 2.56 (`com.walker.walkerinfo`)
 
 ## Home Assistant data expected
 
@@ -18,7 +18,7 @@ For each HA `person.<slug>` (or friendly name), the app looks up:
 
 It first matches the person entity ID suffix, then tries a slug made from the person's friendly name. For example, `person.john` matches `input_text.john_location_history` and `sensor.john_last_changed`.
 
-Only `person.*` entities can appear as map markers. A marker is shown when that person's HA entity has latitude and longitude attributes. The map fits located people on first load; tapping a person card or marker focuses and highlights them. Marker colors and initials distinguish the people. Cards highlight stale helper timestamps after an hour and very stale ones after a day. The menu also includes a persistent light/dark theme toggle. A who's-home strip above the map shows each person's name with a status dot, and tapping a chip focuses that person. While a person is selected the map stays focused on them as they move, and a Family button in the strip clears the selection and zooms back out to everyone. If you pinch-zoom or pan the map yourself, the camera stays where you put it — location updates won't move it again until you tap a person (refocus) or Family (fit everyone). The map style toggles between standard and satellite (menu). Map popups and person cards include a Navigate button that opens directions in your maps app. The bottom navigation shows badges: a count on Info when house sensors need attention, and the active-alert count on Weather.
+Only `person.*` entities can appear as map markers. A marker is shown when that person's HA entity has latitude and longitude attributes. The map fits located people on first load; tapping a person card or marker focuses and highlights them. Marker colors and initials distinguish the people. Cards highlight stale helper timestamps after an hour and very stale ones after a day. The menu also includes a persistent light/dark theme toggle. A who's-home strip above the map shows each person's name with a status dot, and tapping a chip focuses that person. While a person is selected the map stays focused on them as they move, and a Family button in the strip clears the selection and zooms back out to everyone. If you pinch-zoom or pan the map yourself, the camera stays where you put it — location updates won't move it again until you tap a person (refocus) or Family (fit everyone). On load the map starts on the family view framed on everyone. The map style toggles between standard and satellite (menu). Map popups and person cards include a Navigate button that opens directions in your maps app. The bottom navigation shows badges: a count on Info when house sensors need attention, and the active-alert count on Weather.
 
 ## Home Assistant setup
 
