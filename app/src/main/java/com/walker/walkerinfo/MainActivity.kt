@@ -468,7 +468,7 @@ fun App(
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     Column(Modifier.fillMaxSize()) {
                         if (people.isNotEmpty()) {
-                            Spacer(Modifier.height(56.dp))
+                            Spacer(Modifier.height(44.dp))
                         }
                         PeopleMap(
                             people = people,
@@ -508,15 +508,7 @@ fun App(
                                             modifier = Modifier.size(10.dp)
                                         ) {}
                                         Spacer(Modifier.width(7.dp))
-                                        Column {
-                                            Text(person.friendlyName, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                                            Text(
-                                                if (isHome) "Home" else person.state.replace('_', ' ').replaceFirstChar { it.uppercase() },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1
-                                            )
-                                        }
+                                        Text(person.friendlyName, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                                     }
                                 }
                             }
@@ -2364,8 +2356,9 @@ private fun PeopleMap(
     var lastSelectedPersonId by remember { mutableStateOf<String?>(null) }
     var lastMapStyle by remember { mutableStateOf("") }
     val phoneResolver = rememberPersonPhoneResolver(people)
+    Box(modifier) {
     AndroidView(
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
         factory = { context ->
             MapView(context).apply {
                 setTileSource(if (mapStyle == "hybrid") SatelliteTileSource else TileSourceFactory.MAPNIK)
@@ -2429,13 +2422,13 @@ private fun PeopleMap(
                 }
             }
 
-            if (selectionChanged && selectedPersonId != null) {
-                locatedPeople.firstOrNull { it.entityId == selectedPersonId }?.let { person ->
-                    val point = GeoPoint(person.latitude!!, person.longitude!!)
-                    map.post {
-                        map.controller.setZoom(15.0)
-                        map.controller.animateTo(point)
-                    }
+            val selectedPerson = locatedPeople.firstOrNull { it.entityId == selectedPersonId }
+            if (selectedPerson != null && (selectionChanged || locationsChanged)) {
+                // Stay focused on the selected person, including as they move.
+                val point = GeoPoint(selectedPerson.latitude!!, selectedPerson.longitude!!)
+                map.post {
+                    map.controller.setZoom(15.0)
+                    map.controller.animateTo(point)
                 }
             } else if (locatedPeople.isNotEmpty() && (locationsChanged || fitRequested || selectionChanged)) {
                 fitAllPeople()
@@ -2447,6 +2440,13 @@ private fun PeopleMap(
             map.invalidate()
         }
     )
+    if (selectedPersonId != null) {
+        Button(
+            onClick = { onPersonSelected(null) },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
+        ) { Text("Family") }
+    }
+    }
 }
 
 private val markerColors = listOf(
