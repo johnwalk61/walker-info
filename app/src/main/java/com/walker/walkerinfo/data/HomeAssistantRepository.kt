@@ -132,7 +132,12 @@ class HomeAssistantRepository(context: Context) {
                         }
                     }
                 }
+                // Drop the history API's first record when it's just the state
+                // carried over at midnight ("not_home 12:00 AM") — not a real
+                // transition today.
+                val dayStartMillis = runCatching { java.time.Instant.parse(start).toEpochMilli() }.getOrDefault(0L)
                 entries.sortedBy { it.epochMillis }
+                    .filterIndexed { index, entry -> index > 0 || entry.epochMillis > dayStartMillis + 60_000 }
             } catch (e: Exception) {
                 emptyList()
             }

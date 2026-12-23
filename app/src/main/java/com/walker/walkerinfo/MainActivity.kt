@@ -2789,7 +2789,12 @@ private fun PeopleHistory(
                             val timeFormat = java.time.format.DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()).withZone(java.time.ZoneId.systemDefault())
                             Text(
                                 "🕗 Today: " + timeline.joinToString("  ·  ") { entry ->
-                                    "${entry.state} ${timeFormat.format(Instant.ofEpochMilli(entry.epochMillis))}"
+                                    val label = when (entry.state) {
+                                        "home" -> "Home"
+                                        "not_home" -> "Away"
+                                        else -> entry.state.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                                    }
+                                    "$label ${timeFormat.format(Instant.ofEpochMilli(entry.epochMillis))}"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2877,14 +2882,19 @@ private fun reverseGeocodePlace(context: Context, latitude: Double, longitude: D
     }
 }
 
-/** OSRM driving time home -> person, as "🚗 ~24 min drive from home" (null on failure). */
+/** OSRM driving time home -> person, as "🚗 ~24 min drive from home" (null on failure).
+ *  An explicit User-Agent is required: the OSRM demo server 403s Android's
+ *  default Dalvik UA. */
 private fun computeDriveTime(homeLat: Double, homeLon: Double, lat: Double, lon: Double): String? {
     return try {
-        val url = "https://router.project-osrm.org/route/v1/driving/$homeLon,$homeLat;$lon,$lat?overview=false"
+        val url = "https://router.project-osrm.org/route/v1/driving/$homeLon,$homeLat;$lon,$lat?overview=false&steps=false"
         val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
             connectTimeout = 8000
             readTimeout = 8000
+            setRequestProperty("User-Agent", "WalkerInfo (Android)")
+            setRequestProperty("Accept", "application/json")
         }
+        if (connection.responseCode !in 200..299) return null
         val text = connection.inputStream.bufferedReader().use { it.readText() }
         val seconds = org.json.JSONObject(text).optJSONArray("routes")?.optJSONObject(0)?.optDouble("duration") ?: return null
         val minutes = kotlin.math.round(seconds / 60.0).toInt()
