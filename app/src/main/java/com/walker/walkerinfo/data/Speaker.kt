@@ -14,10 +14,18 @@ import kotlin.coroutines.resume
  *  finishes (or fails/times out). Used by the background alert workers and
  *  the Settings test-voice preview. Fails silently if no voice is available. */
 object Speaker {
-    /** True when Do Not Disturb (or any interruption filter) is currently on. */
+    /** True when Do Not Disturb (or any interruption filter) is currently on.
+     *  Falls back to silent/vibrate ringer mode, since some quiet modes
+     *  (e.g. scheduled silent at night) don't raise the interruption filter
+     *  that third-party apps can read. */
     fun isDndOn(context: Context): Boolean {
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
-        return runCatching { nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL }.getOrDefault(false)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val filterDnd = runCatching {
+            nm?.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+        }.getOrDefault(false)
+        if (filterDnd) return true
+        val am = context.getSystemService(android.media.AudioManager::class.java)
+        return runCatching { am?.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL }.getOrDefault(false)
     }
 
     /** Global "Respect Do Not Disturb" preference (Settings → Notifications). */

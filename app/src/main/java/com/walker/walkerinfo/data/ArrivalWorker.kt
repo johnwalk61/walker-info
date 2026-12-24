@@ -17,7 +17,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /** Enables/disables the periodic arrival check and tells the UI the current state. */
@@ -49,8 +48,7 @@ object ArrivalAlerts {
 
 /**
  * Periodically reads each watched person's HA state and notifies on
- * arriving home / leaving home, plus once a day if a person's location
- * has been stale (unchanged) for over 12 hours.
+ * arriving home / leaving home.
  */
 class ArrivalCheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -73,14 +71,12 @@ class ArrivalCheckWorker(context: Context, params: WorkerParameters) : Coroutine
             if (personIds.isEmpty()) return@withContext Result.success()
 
             val client = OkHttpClient()
-            val today = java.time.LocalDate.now().toString()
             for (entityId in personIds) {
                 val name = watchPrefs.getString("name_$entityId", null)
                     ?: entityId.removePrefix("person.").replace('_', ' ').replaceFirstChar { it.uppercase() }
                 val stateJson = fetchState(client, baseUrl, token, entityId) ?: continue
                 val state = stateJson.optString("state")
                 if (state.isBlank() || state == "unknown" || state == "unavailable") continue
-                val lastChanged = stateJson.optString("last_changed")
 
                 val previous = watchPrefs.getString("prev_$entityId", null)
                 if (previous != null && previous != state && (previous == "home" || state == "home")) {
@@ -88,19 +84,6 @@ class ArrivalCheckWorker(context: Context, params: WorkerParameters) : Coroutine
                     notify(ctx, title, if (state == "home") "$name is now home." else "$name is now $state.")
                 }
                 watchPrefs.edit().putString("prev_$entityId", state).apply()
-
-                // Stale-location nudge (once per day per person, after 12h unchanged).
-                val changedMillis = runCatching { Instant.parse(lastChanged).toEpochMilli() }.getOrNull()
-                if (changedMillis != null) {
-                    val staleHours = (System.currentTimeMillis() - changedMillis) / 3_600_000.0
-                    val staleKey = "stale_notified_$entityId"
-                    if (staleHours > 12.0 && watchPrefs.getString(staleKey, null) != today) {
-                        notify(ctx, "$name's location looks stale", "No update from $name in over 12 hours (last seen ${"%.0f".format(staleHours)}h ago).")
-                        watchPrefs.edit().putString(staleKey, today).apply()
-                    } else if (staleHours <= 12.0 && watchPrefs.contains(staleKey)) {
-                        watchPrefs.edit().remove(staleKey).apply()
-                    }
-                }
             }
             Result.success()
         } catch (e: Exception) {
@@ -127,7 +110,7 @@ class ArrivalCheckWorker(context: Context, params: WorkerParameters) : Coroutine
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(channelId) == null) {
             val channel = NotificationChannel(channelId, "Arrivals & departures", NotificationManager.IMPORTANCE_DEFAULT)
-            channel.description = "When people arrive home or leave, and stale-location nudges"
+            channel.description = "When people arrive home or leave"
             manager.createNotificationChannel(channel)
         }
         val notification = NotificationCompat.Builder(context, channelId)
