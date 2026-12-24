@@ -544,6 +544,12 @@ fun App(
                             }
                         }
                     }
+                    IconButton(
+                        onClick = { reconnectRepository() },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 52.dp, end = 12.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+                    ) { Text("⟳", style = MaterialTheme.typography.titleLarge) }
                 }
             } else if (selectedTab == 1) {
                 // Flat weather (like Walker Climate): transparent surfaces scoped

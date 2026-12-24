@@ -65,10 +65,6 @@ class HomeAssistantRepository(context: Context) {
         const val CACHE_KEY = "snapshot"
     }
 
-    init {
-        loadCache()
-    }
-
     private val _people = MutableStateFlow<List<PersonLocation>>(emptyList())
     val people: StateFlow<List<PersonLocation>> = _people
     private val _weather = MutableStateFlow(PirateWeatherData())
@@ -164,6 +160,15 @@ class HomeAssistantRepository(context: Context) {
     val waste: StateFlow<List<WastePickup>> = _waste
     private val _climateWeek = MutableStateFlow<List<ClimateRuntimeDay>>(emptyList())
     val climateWeek: StateFlow<List<ClimateRuntimeDay>> = _climateWeek
+
+    init {
+        // After all StateFlow properties above are initialized (init blocks
+        // and property initializers run in declaration order) — calling
+        // loadCache() earlier threw on the uninitialized flows and the
+        // surrounding runCatching silently discarded the whole cache, so
+        // cold starts showed no cached data until HA reconnected.
+        loadCache()
+    }
 
     fun getUrl(): String = prefs.getString("url", "") ?: ""
     fun getToken(): String = prefs.getString("token", "") ?: ""
