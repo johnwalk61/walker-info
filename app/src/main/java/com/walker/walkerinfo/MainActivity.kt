@@ -546,13 +546,30 @@ fun App(
                     }
                 }
             } else if (selectedTab == 1) {
-                PirateWeatherScreen(
-                    weather = weather,
-                    house = house,
-                    darkTheme = darkTheme,
-                    onRefresh = repository::refreshWeatherForecasts,
-                    modifier = Modifier.weight(1f).fillMaxWidth()
+                // Flat weather (like Walker Climate): transparent surfaces scoped
+                // to the Weather tab so content sits directly on its gradient.
+                val flatWeatherScheme = MaterialTheme.colorScheme.copy(
+                    surface = androidx.compose.ui.graphics.Color.Transparent,
+                    surfaceVariant = androidx.compose.ui.graphics.Color.Transparent,
+                    surfaceContainerLowest = androidx.compose.ui.graphics.Color.Transparent,
+                    surfaceContainerLow = androidx.compose.ui.graphics.Color.Transparent,
+                    surfaceContainer = androidx.compose.ui.graphics.Color.Transparent,
+                    surfaceContainerHigh = androidx.compose.ui.graphics.Color.Transparent,
+                    surfaceContainerHighest = androidx.compose.ui.graphics.Color.Transparent,
+                    background = androidx.compose.ui.graphics.Color.Transparent,
+                    onSurface = if (darkTheme) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF10151D),
+                    onSurfaceVariant = if (darkTheme) androidx.compose.ui.graphics.Color(0xCCFFFFFF) else androidx.compose.ui.graphics.Color(0xFF44474F),
+                    onBackground = if (darkTheme) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF10151D)
                 )
+                MaterialTheme(colorScheme = flatWeatherScheme, typography = MaterialTheme.typography) {
+                    PirateWeatherScreen(
+                        weather = weather,
+                        house = house,
+                        darkTheme = darkTheme,
+                        onRefresh = repository::refreshWeatherForecasts,
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
+                }
             } else {
                 HouseInfoScreen(
                     house = house,

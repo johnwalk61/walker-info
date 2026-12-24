@@ -152,6 +152,10 @@ class HomeAssistantRepository(context: Context) {
     private var forecastRunId = 0
     // Last known availability of weather.pirateweather, to refetch forecasts when it recovers.
     private var weatherWasUnavailable = false
+    // Fresh Walker Climate provider snapshot (preferred weather source when
+    // <3h old, so Walker Info doesn't also draw weather data from the internet).
+    @Volatile private var climateSnapshot: PirateWeatherData? = null
+    @Volatile private var climateFetchedAtMs: Long = 0L
     private val sendLock = Any()
     @Volatile private var lastWsMessageAt = 0L
     @Volatile private var forecastLastFetchAt = 0L
@@ -657,7 +661,7 @@ class HomeAssistantRepository(context: Context) {
             ?: attributes.opt("latitude")?.toString()?.toDoubleOrNull()
         val radarLongitude = homeAttrs?.opt("longitude")?.toString()?.toDoubleOrNull()
             ?: attributes.opt("longitude")?.toString()?.toDoubleOrNull()
-        _weather.value = PirateWeatherData(
+        val haData = PirateWeatherData(
             available = available,
             condition = weatherState?.optString("state").orEmpty(),
             currentFields = currentFields,
@@ -671,6 +675,19 @@ class HomeAssistantRepository(context: Context) {
             forecastLoading = forecastLoading,
             forecastError = forecastError
         )
+        // Prefer fresh Walker Climate data when available (keeps Walker Info
+        // from also drawing weather from the internet); HA remains fallback.
+        val climate = climateSnapshot
+        _weather.value = if (climate != null && climateFetchedAtMs > 0 &&
+            System.currentTimeMillis() - climateFetchedAtMs < 3 * 3600_000L
+        ) {
+            climate.copy(
+                latitude = radarLatitude ?: climate.latitude,
+                longitude = radarLongitude ?: climate.longitude
+            )
+        } else {
+            haData
+        }
         saveCacheIfChanged()
         // HA returns 500 for weather.get_forecasts while weather.pirateweather is
         // unavailable, so refetch as soon as the entity comes back. Callers hold
@@ -681,6 +698,175 @@ class HomeAssistantRepository(context: Context) {
         } else if (!available) {
             weatherWasUnavailable = true
         }
+    }
+
+    /** Fetch Walker Climate's shared weather payload (current/hourly/daily/alerts),
+     *  or null when Climate isn't installed or its cache is stale (>3h). */
+    private fun tryFetchClimateWeather(): Pair<PirateWeatherData, Long>? {
+        val jsonText = runCatching {
+            appContext.contentResolver.call(
+                android.net.Uri.parse("content://com.walker.walkerclimate.weather"),
+                "weather_json", null, null
+            )?.getString("json")
+        }.getOrNull() ?: return null
+        if (jsonText.isBlank() || jsonText == "{}") return null
+        return parseClimateWeather(jsonText)
+    }
+
+    private fun parseClimateWeather(text: String): Pair<PirateWeatherData, Long>? {
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        if (!root.has("currently")) return null
+        val fetchedAt = root.optLong("fetchedAt", 0L)
+        if (fetchedAt <= 0 || System.currentTimeMillis() - fetchedAt > 3 * 3600_000L) return null
+        val units = root.optString("units", "si")
+        val tempUnit = if (units == "us") "°F" else "°C"
+        val windUnit = when (units) { "us", "uk2" -> "mph"; "ca" -> "km/h"; else -> "m/s" }
+        val distUnit = if (units == "us" || units == "uk2") "mi" else "km"
+        val precipUnit = if (units == "us") "in" else "mm"
+        val cur = root.optJSONObject("currently") ?: return null
+        fun numOf(o: JSONObject, key: String): Double? = o.opt(key)?.toString()?.toDoubleOrNull()
+        fun pctOf(o: JSONObject, key: String): Double? =
+            numOf(o, key)?.let { if (it <= 1.0) it * 100.0 else it }
+
+        val currentFields = mutableListOf<WeatherField>()
+        numOf(cur, "temperature")?.let { currentFields += WeatherField("Temperature", it.toString(), tempUnit) }
+        numOf(cur, "apparentTemperature")?.let { currentFields += WeatherField("Apparent temperature", it.toString(), tempUnit) }
+        pctOf(cur, "humidity")?.let { currentFields += WeatherField("Humidity", it.toString(), "%") }
+        numOf(cur, "windSpeed")?.let { currentFields += WeatherField("Wind speed", it.toString(), windUnit) }
+        numOf(cur, "windGust")?.let { currentFields += WeatherField("Wind gust", it.toString(), windUnit) }
+        numOf(cur, "windBearing")?.let { currentFields += WeatherField("Wind bearing", it.toString(), "°") }
+        numOf(cur, "dewPoint")?.let { currentFields += WeatherField("Dew point", it.toString(), tempUnit) }
+        numOf(cur, "pressure")?.let { currentFields += WeatherField("Pressure", it.toString(), "hPa") }
+        numOf(cur, "visibility")?.let { currentFields += WeatherField("Visibility", it.toString(), distUnit) }
+        pctOf(cur, "cloudCover")?.let { currentFields += WeatherField("Cloud cover", it.toString(), "%") }
+        numOf(cur, "uvIndex")?.let { currentFields += WeatherField("UV index", it.toString()) }
+        numOf(cur, "precipIntensity")?.let { currentFields += WeatherField("Precipitation", it.toString(), precipUnit) }
+        pctOf(cur, "precipProbability")?.let { currentFields += WeatherField("Precipitation chance", it.toString(), "%") }
+
+        fun hourlyFields(o: JSONObject): List<WeatherField> = buildList {
+            numOf(o, "temperature")?.let { add(WeatherField("Temperature", it.toString(), tempUnit)) }
+            numOf(o, "apparentTemperature")?.let { add(WeatherField("Apparent temperature", it.toString(), tempUnit)) }
+            numOf(o, "precipProbability")?.let { add(WeatherField("Precipitation probability", it.toString())) }
+            numOf(o, "precipIntensity")?.let { add(WeatherField("Precipitation", it.toString(), precipUnit)) }
+            numOf(o, "windSpeed")?.let { add(WeatherField("Wind speed", it.toString(), windUnit)) }
+            numOf(o, "windGust")?.let { add(WeatherField("Wind gust", it.toString(), windUnit)) }
+            pctOf(o, "humidity")?.let { add(WeatherField("Humidity", it.toString(), "%")) }
+            numOf(o, "uvIndex")?.let { add(WeatherField("UV index", it.toString())) }
+            numOf(o, "dewPoint")?.let { add(WeatherField("Dew point", it.toString(), tempUnit)) }
+            numOf(o, "pressure")?.let { add(WeatherField("Pressure", it.toString(), "hPa")) }
+        }
+        fun dailyFields(o: JSONObject): List<WeatherField> = buildList {
+            numOf(o, "tempHigh")?.let { add(WeatherField("Temperature", it.toString(), tempUnit)) }
+            numOf(o, "tempLow")?.let { add(WeatherField("Templow", it.toString(), tempUnit)) }
+            numOf(o, "precipProbability")?.let { add(WeatherField("Precipitation probability", it.toString())) }
+            numOf(o, "precipAccumulation")?.let { add(WeatherField("Precipitation", it.toString(), precipUnit)) }
+            numOf(o, "windSpeed")?.let { add(WeatherField("Wind speed", it.toString(), windUnit)) }
+            pctOf(o, "humidity")?.let { add(WeatherField("Humidity", it.toString(), "%")) }
+            numOf(o, "uvIndex")?.let { add(WeatherField("UV index", it.toString())) }
+        }
+
+        val hourlyForecast = mutableListOf<WeatherForecastEntry>()
+        val hourlyArr = root.optJSONArray("hourly")
+        if (hourlyArr != null) {
+            for (i in 0 until hourlyArr.length()) {
+                val o = hourlyArr.optJSONObject(i) ?: continue
+                val epoch = o.optLong("epoch", 0L)
+                if (epoch <= 0) continue
+                hourlyForecast += WeatherForecastEntry(
+                    dateTime = java.time.Instant.ofEpochSecond(epoch).toString(),
+                    condition = o.optString("icon").ifBlank { null },
+                    fields = hourlyFields(o)
+                )
+            }
+        }
+        val dailyForecast = mutableListOf<WeatherForecastEntry>()
+        val dailyArr = root.optJSONArray("daily")
+        if (dailyArr != null) {
+            for (i in 0 until dailyArr.length()) {
+                val o = dailyArr.optJSONObject(i) ?: continue
+                val epoch = o.optLong("epoch", 0L)
+                if (epoch <= 0) continue
+                dailyForecast += WeatherForecastEntry(
+                    dateTime = java.time.Instant.ofEpochSecond(epoch).toString(),
+                    condition = o.optString("icon").ifBlank { null },
+                    fields = dailyFields(o)
+                )
+            }
+        }
+
+        val sensors = mutableListOf<PirateWeatherSensor>()
+        currentFields.forEach { field ->
+            sensors += PirateWeatherSensor(
+                entityId = "climate.${field.label.lowercase().replace(' ', '_')}",
+                name = field.label,
+                value = field.value,
+                unit = field.unit
+            )
+        }
+        dailyArr?.optJSONObject(0)?.let { today ->
+            fun dnum(key: String): Double? = today.opt(key)?.toString()?.toDoubleOrNull()
+            dnum("tempHigh")?.let { sensors += PirateWeatherSensor("climate.daytime_high_temperature_0d", "Daytime high", it.toString(), tempUnit) }
+            dnum("tempLow")?.let { sensors += PirateWeatherSensor("climate.overnight_low_temperature_0d", "Overnight low", it.toString(), tempUnit) }
+            dnum("precipProbability")?.let { p ->
+                sensors += PirateWeatherSensor(
+                    "climate.precipitation_probability_0d", "Precipitation probability",
+                    (if (p <= 1.0) p * 100.0 else p).toString(), "%"
+                )
+            }
+            dnum("windSpeed")?.let { sensors += PirateWeatherSensor("climate.wind_speed_0d", "Wind speed", it.toString(), windUnit) }
+            dnum("uvIndex")?.let { sensors += PirateWeatherSensor("climate.uv_index_0d", "UV index", it.toString()) }
+            val sunrise = today.optLong("sunriseEpoch", 0L)
+            if (sunrise > 0) {
+                sensors += PirateWeatherSensor(
+                    "climate.sunrise_0d", "Sunrise",
+                    java.time.Instant.ofEpochSecond(sunrise).toString(), ""
+                )
+            }
+            val sunset = today.optLong("sunsetEpoch", 0L)
+            if (sunset > 0) {
+                sensors += PirateWeatherSensor(
+                    "climate.sunset_0d", "Sunset",
+                    java.time.Instant.ofEpochSecond(sunset).toString(), ""
+                )
+            }
+        }
+
+        val alerts = mutableListOf<String>()
+        val alertsArr = root.optJSONArray("alerts")
+        if (alertsArr != null) {
+            val fmt = java.time.format.DateTimeFormatter.ofPattern("EEE h:mm a", java.util.Locale.getDefault())
+                .withZone(java.time.ZoneId.systemDefault())
+            for (i in 0 until alertsArr.length()) {
+                val a = alertsArr.optJSONObject(i) ?: continue
+                val title = a.optString("title").ifBlank { continue }
+                val severity = a.optString("severity")
+                val start = a.optLong("startEpoch", 0L)
+                val end = a.optLong("endEpoch", 0L)
+                val window = if (start > 0 && end > 0) {
+                    " (${fmt.format(java.time.Instant.ofEpochSecond(start))} – ${fmt.format(java.time.Instant.ofEpochSecond(end))})"
+                } else {
+                    ""
+                }
+                val desc = a.optString("description")
+                alerts += "⚠️ $title${if (severity.isNotBlank()) " ($severity)" else ""}$window${if (desc.isNotBlank()) " — $desc" else ""}"
+            }
+        }
+
+        val data = PirateWeatherData(
+            available = numOf(cur, "temperature") != null,
+            condition = cur.optString("icon"),
+            currentFields = currentFields,
+            sensors = sensors,
+            alerts = alerts,
+            hourlyForecast = hourlyForecast,
+            dailyForecast = dailyForecast,
+            updatedAt = java.time.Instant.ofEpochMilli(fetchedAt).toString(),
+            latitude = if (root.has("latitude")) root.optDouble("latitude") else null,
+            longitude = if (root.has("longitude")) root.optDouble("longitude") else null,
+            forecastLoading = false,
+            forecastError = null
+        )
+        return data to fetchedAt
     }
 
     fun refreshWeatherForecasts() {
@@ -697,6 +883,23 @@ class HomeAssistantRepository(context: Context) {
             publishWeather()
         }
         Thread {
+            // Preferred source: Walker Climate's shared cache (fresh <3h), so
+            // Walker Info doesn't also draw weather from the internet. Falls
+            // through to the HA forecast service below when unavailable/stale.
+            val climateData = tryFetchClimateWeather()
+            if (climateData != null) {
+                synchronized(states) {
+                    if (runId == forecastRunId) {
+                        climateSnapshot = climateData.first
+                        climateFetchedAtMs = climateData.second
+                        forecastInFlight = false
+                        forecastLoading = false
+                        forecastError = null
+                        publishWeather()
+                    }
+                }
+                return@Thread
+            }
             var hourlyResult: Pair<List<WeatherForecastEntry>, String?>? = null
             var dailyResult: Pair<List<WeatherForecastEntry>, String?>? = null
             // Retry failed types only. Short backoff covers HA still starting up;
