@@ -763,7 +763,7 @@ private fun SettingsDialog(
                 SettingsSwitchRow("Speak waste reminders aloud", "Announce waste reminders with the device voice", wasteSpeakOn, onWasteSpeakChange)
                 SettingsSwitchRow("Door alerts", "Notify if a door is left open over 15 minutes", doorAlertsOn, onDoorAlertsChange)
                 SettingsSwitchRow("Speak door alerts aloud", "Announce door alerts with the device voice", doorSpeakOn, onDoorSpeakChange)
-                SettingsSwitchRow("Respect Do Not Disturb", "Voice announcements only speak while DND is off", honorDndOn, onHonorDndChange)
+                SettingsSwitchRow("Respect Do Not Disturb", "Voice announcements pause while DND is on or the phone is face down", honorDndOn, onHonorDndChange)
                 SettingsRow("Test voice", "Hear a sample announcement") { onTestVoice() }
                 Spacer(Modifier.height(10.dp))
                 Text("APPEARANCE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)

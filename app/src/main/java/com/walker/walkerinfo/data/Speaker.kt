@@ -2,6 +2,10 @@ package com.walker.walkerinfo.data
 
 import android.app.NotificationManager
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -12,20 +16,17 @@ import kotlin.coroutines.resume
 
 /** Speaks [text] with the system TTS voice, suspending until the utterance
  *  finishes (or fails/times out). Used by the background alert workers and
- *  the Settings test-voice preview. Fails silently if no voice is available. */
+ *  the Settings test-voice preview. Unless [userInitiated], speech is
+ *  suppressed while Do Not Disturb is on or the phone is face down, when
+ *  the Respect Do Not Disturb preference is enabled. Fails silently if no
+ *  voice is available. */
 object Speaker {
     /** True when Do Not Disturb (or any interruption filter) is currently on.
-     *  Falls back to silent/vibrate ringer mode, since some quiet modes
-     *  (e.g. scheduled silent at night) don't raise the interruption filter
-     *  that third-party apps can read. */
+     *  Interruption filter only: vibrate/silent ringer mode is a normal ring
+     *  setting, not DND — treating it as quiet time suppressed all speech. */
     fun isDndOn(context: Context): Boolean {
-        val nm = context.getSystemService(NotificationManager::class.java)
-        val filterDnd = runCatching {
-            nm?.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
-        }.getOrDefault(false)
-        if (filterDnd) return true
-        val am = context.getSystemService(android.media.AudioManager::class.java)
-        return runCatching { am?.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL }.getOrDefault(false)
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        return runCatching { nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL }.getOrDefault(false)
     }
 
     /** Global "Respect Do Not Disturb" preference (Settings → Notifications). */
@@ -36,9 +37,29 @@ object Speaker {
         context.getSharedPreferences("walker_prefs", Context.MODE_PRIVATE).edit().putBoolean("speak_honor_dnd", enabled).apply()
     }
 
+    /** True when the device is lying face down (gravity along -Z, sampled
+     *  briefly via the accelerometer). Fails open (false) on timeout. */
+    suspend fun isFaceDown(context: Context): Boolean {
+        val sm = context.getSystemService(SensorManager::class.java) ?: return false
+        val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return false
+        return withTimeoutOrNull(900) {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        sm.unregisterListener(this)
+                        if (cont.isActive) cont.resume(event.values[2] < -6.5f)
+                    }
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                }
+                sm.registerListener(listener, accel, SensorManager.SENSOR_DELAY_NORMAL)
+                cont.invokeOnCancellation { sm.unregisterListener(listener) }
+            }
+        } ?: false
+    }
+
     suspend fun speak(context: Context, text: String, userInitiated: Boolean = false) {
         if (text.isBlank()) return
-        if (!userInitiated && honorDndEnabled(context) && isDndOn(context)) return
+        if (!userInitiated && honorDndEnabled(context) && (isDndOn(context) || isFaceDown(context))) return
         withTimeoutOrNull(25_000) {
             suspendCancellableCoroutine<Unit> { cont ->
                 var tts: TextToSpeech? = null
