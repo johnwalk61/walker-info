@@ -117,6 +117,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SuiteGrants.ensureListener(this)
+        SuiteGrants.onDone = {
+            Toast.makeText(this, "All Walker permissions granted", Toast.LENGTH_SHORT).show()
+        }
         Configuration.getInstance().load(this, getSharedPreferences("walker_osm", MODE_PRIVATE))
         Configuration.getInstance().userAgentValue = packageName
         repository = HomeAssistantRepository(this)
@@ -311,6 +315,23 @@ fun App(
     fun setDoorSpeakEnabled(enabled: Boolean) {
         com.walker.walkerinfo.data.DoorAlerts.setSpeakEnabled(appContext, enabled)
         doorSpeak = enabled
+    }
+
+    fun grantAllSuite() {
+        when {
+            !SuiteGrants.isInstalled(appContext) ->
+                Toast.makeText(appContext, "Install Shizuku first", Toast.LENGTH_LONG).show()
+            !SuiteGrants.isRunning() ->
+                Toast.makeText(appContext, "Shizuku server not running — open Shizuku to start it", Toast.LENGTH_LONG).show()
+            else -> {
+                val started = SuiteGrants.grantAll(appContext)
+                Toast.makeText(
+                    appContext,
+                    if (started) "Granting all Walker permissions…" else "Shizuku grant failed",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
     }
 
     fun checkForUpdates() {
@@ -658,6 +679,7 @@ fun App(
             onOpenConnection = { settingsPageOpen = false; settingsOpen = true },
             onReconnect = { reconnectRepository() },
             onCheckForUpdates = { checkForUpdates() },
+            onGrantAll = { grantAllSuite() },
             onDiagnostics = { settingsPageOpen = false; diagnosticsOpen = true },
             onAbout = { settingsPageOpen = false; aboutOpen = true },
             onDismiss = { settingsPageOpen = false }
@@ -721,6 +743,7 @@ private fun SettingsDialog(
     onOpenConnection: () -> Unit,
     onReconnect: () -> Unit,
     onCheckForUpdates: () -> Unit,
+    onGrantAll: () -> Unit,
     onDiagnostics: () -> Unit,
     onAbout: () -> Unit,
     onDismiss: () -> Unit
@@ -755,6 +778,7 @@ private fun SettingsDialog(
                 Spacer(Modifier.height(10.dp))
                 Text("APP", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 SettingsRow("Check for updates", "Look for a new version on GitHub") { onCheckForUpdates() }
+                SettingsRow("Grant all permissions", "Suite-wide via Shizuku (all Walker apps)") { onGrantAll() }
                 SettingsRow("Diagnostics", "Connection, sync and forecast health") { onDiagnostics() }
                 SettingsRow("About Walker Info", "Version and feature summary") { onAbout() }
                 Spacer(Modifier.height(10.dp))
