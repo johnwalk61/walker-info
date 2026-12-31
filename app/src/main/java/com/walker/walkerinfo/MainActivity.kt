@@ -326,6 +326,15 @@ fun App(
         }
     }
 
+    fun openCapsule() {
+        val launchIntent = appContext.packageManager.getLaunchIntentForPackage("com.walker.walkercapsule")
+        if (launchIntent != null) {
+            appContext.startActivity(launchIntent)
+        } else {
+            selectedTab = 1
+        }
+    }
+
     fun reconnectRepository() {
         repository.disconnect()
         repository.connect { status = it }
@@ -388,11 +397,10 @@ fun App(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Refresh weather") },
+                                    text = { Text("Open Walker Capsule") },
                                     onClick = {
                                         menuOpen = false
-                                        selectedTab = 1
-                                        repository.refreshWeatherForecasts()
+                                        openCapsule()
                                     }
                                 )
                                 DropdownMenuItem(
@@ -429,13 +437,9 @@ fun App(
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = {
-                        BadgedBox(badge = {
-                            if (weatherAlertCount > 0) Badge { Text("$weatherAlertCount") }
-                        }) { Text("🌤️") }
-                    },
-                    label = { Text("Weather") }
+                    onClick = { openCapsule() },
+                    icon = { Text("💊") },
+                    label = { Text("Capsule") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
@@ -552,30 +556,10 @@ fun App(
                     ) { Text("⟳", style = MaterialTheme.typography.titleLarge) }
                 }
             } else if (selectedTab == 1) {
-                // Flat weather (like Walker Climate): transparent surfaces scoped
-                // to the Weather tab so content sits directly on its gradient.
-                val flatWeatherScheme = MaterialTheme.colorScheme.copy(
-                    surface = androidx.compose.ui.graphics.Color.Transparent,
-                    surfaceVariant = androidx.compose.ui.graphics.Color.Transparent,
-                    surfaceContainerLowest = androidx.compose.ui.graphics.Color.Transparent,
-                    surfaceContainerLow = androidx.compose.ui.graphics.Color.Transparent,
-                    surfaceContainer = androidx.compose.ui.graphics.Color.Transparent,
-                    surfaceContainerHigh = androidx.compose.ui.graphics.Color.Transparent,
-                    surfaceContainerHighest = androidx.compose.ui.graphics.Color.Transparent,
-                    background = androidx.compose.ui.graphics.Color.Transparent,
-                    onSurface = if (darkTheme) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF10151D),
-                    onSurfaceVariant = if (darkTheme) androidx.compose.ui.graphics.Color(0xCCFFFFFF) else androidx.compose.ui.graphics.Color(0xFF44474F),
-                    onBackground = if (darkTheme) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF10151D)
-                )
-                MaterialTheme(colorScheme = flatWeatherScheme, typography = MaterialTheme.typography) {
-                    PirateWeatherScreen(
-                        weather = weather,
-                        house = house,
-                        darkTheme = darkTheme,
-                        onRefresh = repository::refreshWeatherForecasts,
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    )
-                }
+                // The Weather tab was replaced by a link to Walker Capsule
+                // (the tab bar entry launches Capsule directly when installed;
+                // deep links such as the widget's old weather section land here).
+                CapsuleLinkScreen(modifier = Modifier.weight(1f).fillMaxWidth())
             } else {
                 HouseInfoScreen(
                     house = house,
@@ -1000,6 +984,36 @@ private fun moonPhaseText(date: LocalDate): String {
         else -> "🌑"
     }
     return "$emoji ${kotlin.math.round(illumination * 100).toInt()}% lit"
+}
+
+/** Landing screen for the old Weather tab slot: a link to Walker Capsule. */
+@Composable
+private fun CapsuleLinkScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Column(
+        modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("💊", style = MaterialTheme.typography.displayLarge)
+        Text("Walker Capsule", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "Weather, home info and more now live in Walker Capsule.",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Button(onClick = {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage("com.walker.walkercapsule")
+            if (launchIntent != null) {
+                context.startActivity(launchIntent)
+            } else {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/johnwalk61/walker-capsule/releases"))
+                    )
+                }
+            }
+        }) { Text("Open Walker Capsule") }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

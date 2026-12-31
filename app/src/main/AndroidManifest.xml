@@ -10,6 +10,7 @@
         android:label="Read Walker Info house data" />
     <queries>
         <package android:name="com.walker.walkerclimate" />
+        <package android:name="com.walker.walkercapsule" />
         <package android:name="com.arlo.app" />
         <package android:name="com.arlo.android" />
         <package android:name="org.arlo.android" />
