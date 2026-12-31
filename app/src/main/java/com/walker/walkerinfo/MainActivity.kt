@@ -326,8 +326,8 @@ fun App(
         }
     }
 
-    fun openCapsule() {
-        val launchIntent = appContext.packageManager.getLaunchIntentForPackage("com.walker.walkercapsule")
+    fun openClimate() {
+        val launchIntent = appContext.packageManager.getLaunchIntentForPackage("com.walker.walkerclimate")
         if (launchIntent != null) {
             appContext.startActivity(launchIntent)
         } else {
@@ -397,10 +397,10 @@ fun App(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Open Walker Capsule") },
+                                    text = { Text("Open Walker Climate") },
                                     onClick = {
                                         menuOpen = false
-                                        openCapsule()
+                                        openClimate()
                                     }
                                 )
                                 DropdownMenuItem(
@@ -437,9 +437,9 @@ fun App(
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
-                    onClick = { openCapsule() },
-                    icon = { Text("💊") },
-                    label = { Text("Capsule") }
+                    onClick = { openClimate() },
+                    icon = { Text("🌤️") },
+                    label = { Text("Climate") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
@@ -556,10 +556,10 @@ fun App(
                     ) { Text("⟳", style = MaterialTheme.typography.titleLarge) }
                 }
             } else if (selectedTab == 1) {
-                // The Weather tab was replaced by a link to Walker Capsule
-                // (the tab bar entry launches Capsule directly when installed;
+                // The Weather tab was replaced by a link to Walker Climate
+                // (the tab bar entry launches Climate directly when installed;
                 // deep links such as the widget's old weather section land here).
-                CapsuleLinkScreen(modifier = Modifier.weight(1f).fillMaxWidth())
+                ClimateLinkScreen(modifier = Modifier.weight(1f).fillMaxWidth())
             } else {
                 HouseInfoScreen(
                     house = house,
@@ -986,33 +986,33 @@ private fun moonPhaseText(date: LocalDate): String {
     return "$emoji ${kotlin.math.round(illumination * 100).toInt()}% lit"
 }
 
-/** Landing screen for the old Weather tab slot: a link to Walker Capsule. */
+/** Landing screen for the old Weather tab slot: a link to Walker Climate. */
 @Composable
-private fun CapsuleLinkScreen(modifier: Modifier = Modifier) {
+private fun ClimateLinkScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("💊", style = MaterialTheme.typography.displayLarge)
-        Text("Walker Capsule", style = MaterialTheme.typography.headlineSmall)
+        Text("🌤️", style = MaterialTheme.typography.displayLarge)
+        Text("Walker Climate", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Weather, home info and more now live in Walker Capsule.",
+            "Weather now lives in Walker Climate.",
             style = MaterialTheme.typography.bodyLarge,
         )
         Button(onClick = {
-            val launchIntent = context.packageManager.getLaunchIntentForPackage("com.walker.walkercapsule")
+            val launchIntent = context.packageManager.getLaunchIntentForPackage("com.walker.walkerclimate")
             if (launchIntent != null) {
                 context.startActivity(launchIntent)
             } else {
                 runCatching {
                     context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/johnwalk61/walker-capsule/releases"))
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/johnwalk61/walker-climate/releases"))
                     )
                 }
             }
-        }) { Text("Open Walker Capsule") }
+        }) { Text("Open Walker Climate") }
     }
 }
 
