@@ -236,13 +236,16 @@ fun App(
     val updateContext = LocalContext.current
     val updateScope = rememberCoroutineScope()
 
+    var pendingNotifEnable by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showNotifOffer by remember { mutableStateOf(false) }
+
     fun setArrivalAlertsEnabled(enabled: Boolean) {
         if (!enabled) {
             com.walker.walkerinfo.data.ArrivalAlerts.setEnabled(appContext, false)
             arrivalAlerts = false
         } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            pendingNotifEnable = { setArrivalAlertsEnabled(true) }; showNotifOffer = true
         } else {
             com.walker.walkerinfo.data.ArrivalAlerts.setEnabled(appContext, true)
             arrivalAlerts = true
@@ -256,7 +259,7 @@ fun App(
             weatherAlerts = false
         } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            weatherNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            pendingNotifEnable = { setWeatherAlertsEnabled(true) }; showNotifOffer = true
         } else {
             com.walker.walkerinfo.data.WeatherAlerts.setEnabled(appContext, true)
             weatherAlerts = true
@@ -280,7 +283,7 @@ fun App(
             wasteReminders = false
         } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            wasteNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            pendingNotifEnable = { setWasteRemindersEnabled(true) }; showNotifOffer = true
         } else {
             com.walker.walkerinfo.data.WasteReminders.setEnabled(appContext, true)
             wasteReminders = true
@@ -304,7 +307,7 @@ fun App(
             doorAlerts = false
         } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            doorNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            pendingNotifEnable = { setDoorAlertsEnabled(true) }; showNotifOffer = true
         } else {
             com.walker.walkerinfo.data.DoorAlerts.setEnabled(appContext, true)
             doorAlerts = true
@@ -332,6 +335,50 @@ fun App(
                 ).show()
             }
         }
+    }
+
+    if (showNotifOffer && pendingNotifEnable != null) {
+        AlertDialog(
+            onDismissRequest = { showNotifOffer = false; pendingNotifEnable = null },
+            title = { Text("Notifications permission") },
+            text = { Text("Grant notifications (and other Walker permissions) through Shizuku, or allow them manually.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    when {
+                        !SuiteGrants.isInstalled(appContext) ->
+                            Toast.makeText(appContext, "Install Shizuku first", Toast.LENGTH_LONG).show()
+                        !SuiteGrants.isRunning() ->
+                            Toast.makeText(appContext, "Shizuku server not running — open Shizuku to start it", Toast.LENGTH_LONG).show()
+                        else -> {
+                            val prevDone = SuiteGrants.onDone
+                            SuiteGrants.onDone = {
+                                SuiteGrants.onDone = prevDone
+                                val action = pendingNotifEnable
+                                pendingNotifEnable = null
+                                showNotifOffer = false
+                                action?.invoke()
+                            }
+                            val started = SuiteGrants.grantAll(appContext)
+                            if (!started) {
+                                SuiteGrants.onDone = prevDone
+                                Toast.makeText(appContext, "Shizuku grant failed", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(appContext, "Granting all Walker permissions…", Toast.LENGTH_SHORT).show()
+                                showNotifOffer = false
+                            }
+                        }
+                    }
+                }) { Text("Grant via Shizuku") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val action = pendingNotifEnable
+                    pendingNotifEnable = null
+                    showNotifOffer = false
+                    action?.invoke()
+                }) { Text("Allow manually") }
+            },
+        )
     }
 
     fun checkForUpdates() {
